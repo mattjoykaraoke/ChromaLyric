@@ -29,11 +29,19 @@ from PySide6.QtWidgets import (
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 from core.ass_parser import AssDoc, AssStyle, style_get_color, style_get_int, style_set_color
+from core.collision import check_timeline_safety, compute_safe_font_size
 from core.colors import nearest_color_name, extract_palette_from_qimage
-from core.utils import resource_path
+from core.presets import (
+    apply_extracted_colors_to_doc,
+    apply_preset_to_style,
+    extract_style_preset_data,
+    format_bg_hex,
+    load_presets_from_settings,
+)
+from core.utils import is_newer_version, resource_path
 from core.project import KaraokeProject
 from ui.widgets.ass_preview import AssPreviewWidget
-from ui.widgets.color_picker import ChromaPickerWindow
+from ui.widgets.color_picker import AnglePicker, ChromaPickerWindow
 from ui.widgets.drop_widget import DropWidget, is_supported_file
 from ui.widgets.swatch import SwatchControl
 from workers.github import GitHubUpdateWorker
@@ -301,7 +309,8 @@ class MainWindow(QMainWindow):
         self.outline_spin.setRange(0, 20)
         self.outline_spin.setSingleStep(1)
         self.outline_spin.setFixedWidth(60)
-        self.outline_spin.editingFinished.connect(self.on_outline_changed)
+        self.outline_spin.setKeyboardTracking(False)
+        self.outline_spin.valueChanged.connect(self.on_outline_changed)
 
         colors_box = QGroupBox("Style Colors")
         colors_layout = QHBoxLayout()
@@ -349,7 +358,8 @@ class MainWindow(QMainWindow):
         sz_row.addWidget(QLabel("Size (pt):"))
         self.font_size_spin = QSpinBox()
         self.font_size_spin.setRange(1, 400)
-        self.font_size_spin.editingFinished.connect(self.on_font_size_changed)
+        self.font_size_spin.setKeyboardTracking(False)
+        self.font_size_spin.valueChanged.connect(self.on_font_size_changed)
         sz_row.addWidget(self.font_size_spin)
 
         self.sync_sizes_cb = QCheckBox("Sync All Styles")
@@ -363,6 +373,10 @@ class MainWindow(QMainWindow):
         self.bold_cb.toggled.connect(self.on_font_format_changed)
         self.italic_cb = QCheckBox("Italic")
         self.italic_cb.toggled.connect(self.on_font_format_changed)
+        self.underline_cb = QCheckBox("Underline")
+        self.underline_cb.toggled.connect(self.on_font_format_changed)
+        self.strikeout_cb = QCheckBox("Strikeout")
+        self.strikeout_cb.toggled.connect(self.on_font_format_changed)
 
         self.snap_safe_btn = QPushButton("🛡️ Snap to 100%")
         self.snap_safe_btn.setToolTip(
@@ -372,6 +386,8 @@ class MainWindow(QMainWindow):
 
         fmt_row.addWidget(self.bold_cb)
         fmt_row.addWidget(self.italic_cb)
+        fmt_row.addWidget(self.underline_cb)
+        fmt_row.addWidget(self.strikeout_cb)
         fmt_row.addStretch(1)
         fmt_row.addWidget(self.snap_safe_btn)
 
@@ -397,7 +413,8 @@ class MainWindow(QMainWindow):
         self.shadow_distance.setRange(0, 20)
         self.shadow_distance.setSingleStep(1)
         self.shadow_distance.setFixedWidth(60)
-        self.shadow_distance.editingFinished.connect(self.on_shadow_distance_changed)
+        self.shadow_distance.setKeyboardTracking(False)
+        self.shadow_distance.valueChanged.connect(self.on_shadow_distance_changed)
 
         self.shadow_opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.shadow_opacity_slider.setRange(0, 100)
@@ -428,9 +445,9 @@ class MainWindow(QMainWindow):
         shadow_body_layout.setContentsMargins(0, 0, 0, 0)
         shadow_body_layout.setSpacing(6)
 
-        from ui.widgets.color_picker import AnglePicker
         self.shadow_angle_picker = AnglePicker()
-        self.shadow_angle_picker.angleChanged.connect(self.on_shadow_angle_changed)
+        self.shadow_angle_picker.angleChanged.connect(self.preview_shadow_angle)
+        self.shadow_angle_picker.angleCommitted.connect(self.on_shadow_angle_changed)
 
         self.shadow_3d_cb = QCheckBox("Pseudo-3D Extrusion")
         self.shadow_3d_cb.toggled.connect(self.on_shadow_3d_toggled)
@@ -441,7 +458,8 @@ class MainWindow(QMainWindow):
         self.shadow_steps.setSuffix(" layers")
         self.shadow_steps.setFixedWidth(80)
         self.shadow_steps.setEnabled(False)
-        self.shadow_steps.editingFinished.connect(self.on_shadow_steps_changed)
+        self.shadow_steps.setKeyboardTracking(False)
+        self.shadow_steps.valueChanged.connect(self.on_shadow_steps_changed)
 
         row1 = QHBoxLayout()
         row1.addWidget(self.shadow_angle_picker)
@@ -543,6 +561,8 @@ class MainWindow(QMainWindow):
         self.font_combo.setEnabled(False)
         self.bold_cb.setEnabled(False)
         self.italic_cb.setEnabled(False)
+        self.underline_cb.setEnabled(False)
+        self.strikeout_cb.setEnabled(False)
         self.snap_safe_btn.setEnabled(False)
 
     def undo(self):
@@ -568,9 +588,7 @@ class MainWindow(QMainWindow):
 
     # ---- Format Helper for Background Hex ----
     def format_bg_hex(self, c: QColor) -> str:
-        if c.alpha() == 255:
-            return c.name(QColor.NameFormat.HexRgb).upper()
-        return c.name(QColor.NameFormat.HexArgb).upper()
+        return format_bg_hex(c)
 
     def update_window_title(self):
         title = "ChromaLyric"
@@ -666,16 +684,22 @@ class MainWindow(QMainWindow):
         self.update_worker.start()
 
     def prompt_update(self, latest_version: str, release_notes: str, url: str):
-        if latest_version and latest_version > self.CURRENT_VERSION:
-            reply = QMessageBox.question(
-                self,
-                "Update Available",
+        if is_newer_version(latest_version, self.CURRENT_VERSION):
+            msg = QMessageBox(self)
+            msg.setIcon(QMessageBox.Icon.Question)
+            msg.setWindowTitle("Update Available")
+            msg.setText(
                 f"A new version of ChromaLyric ({latest_version}) is available!\n\n"
                 f"You are currently running {self.CURRENT_VERSION}.\n\n"
-                "Would you like to open the download page?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                "Would you like to open the download page?"
             )
-            if reply == QMessageBox.StandardButton.Yes:
+            if release_notes and release_notes.strip():
+                msg.setDetailedText(release_notes.strip())
+            msg.setStandardButtons(
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            msg.setDefaultButton(QMessageBox.StandardButton.Yes)
+            if msg.exec() == QMessageBox.StandardButton.Yes:
                 QDesktopServices.openUrl(QUrl(url))
 
     # ---- Typography Editing ----
@@ -683,165 +707,19 @@ class MainWindow(QMainWindow):
     def _check_timeline_safety(
         self, size: int, fontname: str, bold: bool, italic: bool
     ) -> tuple[bool, str]:
-        from PySide6.QtGui import QFontMetrics
-        from core.ass_parser import strip_ass_tags
-
         current_st = self.current_style()
-        if not current_st:
+        if not current_st or not self.project.doc:
             return True, ""
-
-        sync_sz = self.sync_sizes_cb.isChecked()
-        sync_tf = self.sync_typefaces_cb.isChecked()
-
-        style_metrics = {}
-        style_alignments = {}
-        style_padding = {}
-        style_scalex = {}
-        style_scaley = {}
-        style_sizes = {}
-
-        for st in self.project.doc.styles:
-            sz = (
-                size
-                if (st.name == current_st.name or sync_sz)
-                else style_get_int(st, "Fontsize", 48)
-            )
-            fname = (
-                fontname
-                if (st.name == current_st.name or sync_tf)
-                else st.fields.get("Fontname", "Arial")
-            )
-            is_b = (
-                bold
-                if st.name == current_st.name
-                else (style_get_int(st, "Bold", 0) != 0)
-            )
-            is_i = (
-                italic
-                if st.name == current_st.name
-                else (style_get_int(st, "Italic", 0) != 0)
-            )
-
-            font = QFont(fname)
-            font.setPixelSize(max(1, sz))
-            font.setBold(is_b)
-            font.setItalic(is_i)
-
-            style_metrics[st.name] = QFontMetrics(font)
-            style_alignments[st.name] = style_get_int(st, "Alignment", 2)
-            style_padding[st.name] = style_get_int(st, "Outline", 0) + style_get_int(
-                st, "Shadow", 0
-            )
-            style_scalex[st.name] = style_get_int(st, "ScaleX", 100) / 100.0
-            style_scaley[st.name] = style_get_int(st, "ScaleY", 100) / 100.0
-            style_sizes[st.name] = sz
-
-        events = []
-        for i, diag in enumerate(self.project.doc.parsed_dialogues):
-            events.append((diag["start"], "start", i))
-            events.append((diag["end"], "end", i))
-
-        events.sort(key=lambda x: (x[0], x[1] == "start"))
-
-        active_diags = set()
-
-        for time, ev_type, idx in events:
-            if ev_type == "start":
-                active_diags.add(idx)
-            else:
-                active_diags.discard(idx)
-
-            if ev_type == "start":
-                rects = []
-                align_groups = {}
-
-                for active_idx in active_diags:
-                    d = self.project.doc.parsed_dialogues[active_idx]
-                    metrics = style_metrics.get(d["style"])
-                    if not metrics:
-                        continue
-
-                    align = style_alignments.get(d["style"], 2)
-                    padding = style_padding.get(d["style"], 0)
-                    sx = style_scalex.get(d["style"], 1.0)
-                    sy = style_scaley.get(d["style"], 1.0)
-                    sz = style_sizes.get(d["style"], 48)
-
-                    h = sz * sy * len(d["lines"])
-
-                    w = 0
-                    for l in d["lines"]:
-                        clean_l = strip_ass_tags(l)
-                        if clean_l.strip():
-                            w = max(w, metrics.horizontalAdvance(clean_l) * sx)
-
-                    if d["pos"]:
-                        ax, ay = d["pos"]
-
-                        if align in (1, 4, 7):
-                            L, R = ax, ax + w
-                        elif align in (3, 6, 9):
-                            L, R = ax - w, ax
-                        else:
-                            L, R = ax - w / 2.0, ax + w / 2.0
-
-                        if align in (7, 8, 9):
-                            T, B = ay, ay + h
-                        elif align in (4, 5, 6):
-                            T, B = ay - h / 2.0, ay + h / 2.0
-                        else:
-                            T, B = ay - h, ay
-
-                        L -= padding
-                        R += padding
-                        T -= padding
-                        B += padding
-
-                        if L < 0 or R > 1920 or T < 0 or B > 1080:
-                            return (
-                                False,
-                                "Lyric bleeds off screen edge! (Exceeds 1920x1080)",
-                            )
-
-                        rect_key = (d["raw_text_clean"], ax, ay)
-                        rects.append((rect_key, L, T, R, B))
-                    else:
-                        align_groups.setdefault(align, []).append(
-                            (d["raw_text_clean"], w + padding * 2, h + padding * 2)
-                        )
-
-                unique_rects = []
-                seen_keys = set()
-                for r in rects:
-                    if r[0] not in seen_keys:
-                        seen_keys.add(r[0])
-                        unique_rects.append(r)
-
-                for i in range(len(unique_rects)):
-                    for j in range(i + 1, len(unique_rects)):
-                        _, L1, T1, R1, B1 = unique_rects[i]
-                        _, L2, T2, R2, B2 = unique_rects[j]
-                        if L1 < R2 - 1 and R1 > L2 + 1 and T1 < B2 - 1 and B1 > T2 + 1:
-                            return (
-                                False,
-                                "Overlapping lyrics detected! (Crash collision)",
-                            )
-
-                for align, group in align_groups.items():
-                    unique_stacked = {}
-                    for txt, gw, gh in group:
-                        if txt not in unique_stacked:
-                            unique_stacked[txt] = (gw, gh)
-
-                    total_w, total_h = 0, 0
-                    for gw, gh in unique_stacked.values():
-                        total_w = max(total_w, gw)
-                        total_h += gh
-
-                    if total_w > 1920 or total_h > 1080:
-                        return False, "Stacked lyrics exceed screen boundary!"
-
-        return True, "Font Size (pt)"
+        return check_timeline_safety(
+            self.project.doc,
+            current_st,
+            size,
+            fontname,
+            bold,
+            italic,
+            sync_sz=self.sync_sizes_cb.isChecked(),
+            sync_tf=self.sync_typefaces_cb.isChecked(),
+        )
 
     def on_typography_group_toggled(self, checked: bool):
         self.typography_body.setVisible(checked)
@@ -925,9 +803,13 @@ class MainWindow(QMainWindow):
 
         b_val = "-1" if self.bold_cb.isChecked() else "0"
         i_val = "-1" if self.italic_cb.isChecked() else "0"
+        u_val = "-1" if self.underline_cb.isChecked() else "0"
+        s_val = "-1" if self.strikeout_cb.isChecked() else "0"
 
         st.fields["Bold"] = b_val
         st.fields["Italic"] = i_val
+        st.fields["Underline"] = u_val
+        st.fields["StrikeOut"] = s_val
 
         self.project.commit_change()
         self.check_font_boundaries()
@@ -936,21 +818,24 @@ class MainWindow(QMainWindow):
     def snap_to_safe_size(self):
         if not self.project.doc or not self.project.doc.parsed_dialogues:
             return
+        current_st = self.current_style()
+        if not current_st:
+            return
 
-        ui_fontname = self.font_combo.currentText()
-        ui_bold = self.bold_cb.isChecked()
-        ui_italic = self.italic_cb.isChecked()
-        size = self.font_size_spin.value()
+        size = compute_safe_font_size(
+            self.project.doc,
+            current_st,
+            self.font_size_spin.value(),
+            self.font_combo.currentText(),
+            self.bold_cb.isChecked(),
+            self.italic_cb.isChecked(),
+            sync_sz=self.sync_sizes_cb.isChecked(),
+            sync_tf=self.sync_typefaces_cb.isChecked(),
+        )
 
-        while size > 1:
-            is_safe, _ = self._check_timeline_safety(
-                size, ui_fontname, ui_bold, ui_italic
-            )
-            if is_safe:
-                break
-            size -= 1
-
+        self.font_size_spin.blockSignals(True)
         self.font_size_spin.setValue(size)
+        self.font_size_spin.blockSignals(False)
         self.on_font_size_changed() # this will commit_change
 
     # ---- Outline / Shadow editing ----
@@ -1003,7 +888,16 @@ class MainWindow(QMainWindow):
         self.project.commit_change()
         self.preview.update()
 
+    def preview_shadow_angle(self, angle: int):
+        """Live visual preview while dragging the radial angle dial."""
+        self.preview.shadow_angle = angle
+        st = self.current_style()
+        if st:
+            st.fields["ChromaAngle"] = str(angle)
+        self.preview.update()
+
     def on_shadow_angle_changed(self, angle: int):
+        """Commit angle change to undo stack when mouse is released."""
         self.preview.shadow_angle = angle
         st = self.current_style()
         if st:
@@ -1088,6 +982,8 @@ class MainWindow(QMainWindow):
             self.font_combo.setEnabled(True)
             self.bold_cb.setEnabled(True)
             self.italic_cb.setEnabled(True)
+            self.underline_cb.setEnabled(True)
+            self.strikeout_cb.setEnabled(True)
             self.snap_safe_btn.setEnabled(True)
 
             has_lyrics = bool(self.project.doc.all_dialogues)
@@ -1151,6 +1047,14 @@ class MainWindow(QMainWindow):
             self.italic_cb.blockSignals(True)
             self.italic_cb.setChecked(False)
             self.italic_cb.blockSignals(False)
+
+            self.underline_cb.blockSignals(True)
+            self.underline_cb.setChecked(False)
+            self.underline_cb.blockSignals(False)
+
+            self.strikeout_cb.blockSignals(True)
+            self.strikeout_cb.setChecked(False)
+            self.strikeout_cb.blockSignals(False)
 
             self.font_size_spin.setStyleSheet("")
             self.font_size_spin.setToolTip("")
@@ -1229,6 +1133,8 @@ class MainWindow(QMainWindow):
         fontsize = style_get_int(st, "Fontsize", 48)
         is_bold = style_get_int(st, "Bold", 0) != 0
         is_italic = style_get_int(st, "Italic", 0) != 0
+        is_underline = style_get_int(st, "Underline", 0) != 0
+        is_strikeout = style_get_int(st, "StrikeOut", 0) != 0
 
         self.font_combo.blockSignals(True)
         self.font_combo.setCurrentFont(QFont(fontname))
@@ -1246,6 +1152,14 @@ class MainWindow(QMainWindow):
         self.italic_cb.setChecked(is_italic)
         self.italic_cb.blockSignals(False)
 
+        self.underline_cb.blockSignals(True)
+        self.underline_cb.setChecked(is_underline)
+        self.underline_cb.blockSignals(False)
+
+        self.strikeout_cb.blockSignals(True)
+        self.strikeout_cb.setChecked(is_strikeout)
+        self.strikeout_cb.blockSignals(False)
+
         self.check_font_boundaries()
 
     def open_chroma_picker(self):
@@ -1257,8 +1171,8 @@ class MainWindow(QMainWindow):
         self.picker.raise_()
         self.picker.activateWindow()
 
-    def extract_theme_from_path(self, path: str):
-        """Automatically extract theme from an image and apply to all styles and background."""
+    def extract_theme_from_path(self, path: str, apply_to_project: bool = True):
+        """Automatically extract theme from an image, optionally apply to styles/background, and open ChromaPicker."""
         if not Path(path).exists():
             return
 
@@ -1267,29 +1181,16 @@ class MainWindow(QMainWindow):
             return
 
         colors = extract_palette_from_qimage(img, max_colors=6)
-        if not colors:
-            return
 
-        # Apply to styles and background
-        if self.project.doc:
-            for st in self.project.doc.styles:
-                style_set_color(st, "PrimaryColour", (*colors[0], 0))
-                if len(colors) >= 2:
-                    style_set_color(st, "SecondaryColour", (*colors[1], 0))
-                if len(colors) >= 3:
-                    style_set_color(st, "OutlineColour", (*colors[2], 0))
-                if len(colors) >= 4:
-                    style_set_color(st, "BackColour", (*colors[3], 0))
-            if len(colors) >= 5:
-                bg_col = QColor(colors[4][0], colors[4][1], colors[4][2])
-                self.project.doc.bg_color = self.format_bg_hex(bg_col)
-            
+        # Apply to styles and background if requested and colors were found
+        if apply_to_project and colors and self.project.doc:
+            apply_extracted_colors_to_doc(self.project.doc, colors)
             self.project.commit_change()
             self._refresh_ui_after_state_change()
 
-        # Load into ChromaPicker
+        # Load into ChromaPicker and populate extracted palette list
         self.open_chroma_picker()
-        self.picker.load_image_path(path, auto_extract=True)
+        self.picker.load_image_path(path, auto_extract=True, pre_extracted_colors=colors)
 
     def receive_chromapicker_color(self, target: str, color: QColor):
         if target == "Background":
@@ -1484,7 +1385,12 @@ class MainWindow(QMainWindow):
 
     def pick_bg(self):
         initial = self.preview.bg_color
-        chosen = QColorDialog.getColor(initial, self, "Pick preview background")
+        chosen = QColorDialog.getColor(
+            initial,
+            self,
+            "Pick preview background",
+            QColorDialog.ColorDialogOption.ShowAlphaChannel,
+        )
         if not chosen.isValid():
             return
         self.preview.set_bg_color(chosen)
@@ -1539,27 +1445,17 @@ class MainWindow(QMainWindow):
         st = self.current_style()
         if not st:
             return None
-        return {
-            "primary": style_get_color(st, "PrimaryColour") or (255, 255, 255, 0),
-            "secondary": style_get_color(st, "SecondaryColour") or (255, 255, 0, 0),
-            "outline": style_get_color(st, "OutlineColour") or (0, 0, 0, 0),
-            "shadow_color": style_get_color(st, "BackColour") or (0, 0, 0, 0),
-            "outline_thick": style_get_int(st, "Outline", 0),
-            "shadow_dist": style_get_int(st, "Shadow", 0),
-            "shadow_angle": self.shadow_angle_picker.angle,
-            "shadow_3d": self.shadow_3d_cb.isChecked(),
-            "shadow_steps": self.shadow_steps.value(),
-        }
+        return extract_style_preset_data(
+            st,
+            shadow_angle=self.shadow_angle_picker.angle,
+            shadow_3d=self.shadow_3d_cb.isChecked(),
+            shadow_steps=self.shadow_steps.value(),
+        )
 
     def load_presets(self):
         self.preset_list.clear()
-        saved_data = str(self.settings.value("theme_presets", "[]"))
-        try:
-            self.presets = json.loads(saved_data)
-            self.presets_corrupted = False
-        except json.JSONDecodeError:
-            self.presets = []
-            self.presets_corrupted = True
+        self.presets, self.presets_corrupted = load_presets_from_settings(self.settings)
+        if self.presets_corrupted:
             QMessageBox.warning(
                 self,
                 "Theme Library Error",
@@ -1607,31 +1503,20 @@ class MainWindow(QMainWindow):
         row = self.preset_list.row(item)
         preset = self.presets[row]
 
-        style_set_color(st, "PrimaryColour", preset["primary"])
-        style_set_color(st, "SecondaryColour", preset["secondary"])
-        style_set_color(st, "OutlineColour", preset["outline"])
-
-        if "shadow_color" in preset:
-            style_set_color(st, "BackColour", preset["shadow_color"])
-
-        if "outline_thick" in preset:
-            st.fields["Outline"] = str(preset["outline_thick"])
-        if "shadow_dist" in preset:
-            st.fields["Shadow"] = str(preset["shadow_dist"])
+        apply_preset_to_style(st, preset)
 
         if "shadow_angle" in preset:
-            st.fields["ChromaAngle"] = str(preset["shadow_angle"])
             self.shadow_angle_picker.angle = preset["shadow_angle"]
             self.shadow_angle_picker.update()
             self.preview.shadow_angle = preset["shadow_angle"]
 
         if "shadow_3d" in preset:
-            st.fields["Chroma3D"] = "True" if preset["shadow_3d"] else "False"
             self.shadow_3d_cb.setChecked(preset["shadow_3d"])
 
         if "shadow_steps" in preset:
-            st.fields["ChromaSteps"] = str(preset["shadow_steps"])
+            self.shadow_steps.blockSignals(True)
             self.shadow_steps.setValue(preset["shadow_steps"])
+            self.shadow_steps.blockSignals(False)
 
         self.project.commit_change()
         self.on_style_selected(self.styles_list.currentRow())

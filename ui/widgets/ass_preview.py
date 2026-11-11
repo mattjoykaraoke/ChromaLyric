@@ -1,7 +1,7 @@
 import math
 from typing import Optional
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QImage
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPainterPathStroker, QPen, QImage
 from PySide6.QtWidgets import QSizePolicy, QWidget
 from PySide6.QtMultimedia import QVideoSink, QVideoFrame
 
@@ -101,6 +101,8 @@ class AssPreviewWidget(QWidget):
         fontsize = style_get_int(st, "Fontsize", 48)
         bold = style_get_int(st, "Bold", 0) != 0
         italic = style_get_int(st, "Italic", 0) != 0
+        underline = style_get_int(st, "Underline", 0) != 0
+        strikeout = style_get_int(st, "StrikeOut", 0) != 0
 
         s = self.preview_scale
 
@@ -108,6 +110,8 @@ class AssPreviewWidget(QWidget):
         font.setPixelSize(max(1, int(fontsize * s)))
         font.setBold(bold)
         font.setItalic(italic)
+        font.setUnderline(underline)
+        font.setStrikeOut(strikeout)
 
         outline_w = float(style_get_int(st, "Outline", 0)) * s
         shadow = float(style_get_int(st, "Shadow", 0)) * s
@@ -158,6 +162,15 @@ class AssPreviewWidget(QWidget):
             path.addText(baseline_x, baseline_y, font, text)
 
             if shadow > 0.0 and back_q.alpha() > 0:
+                if outline_w > 0.0:
+                    stroker = QPainterPathStroker()
+                    stroker.setWidth(outline_w * 2.0)
+                    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                    shadow_path = path.united(stroker.createStroke(path))
+                else:
+                    shadow_path = path
+
                 angle_rad = math.radians(self.shadow_angle)
                 if self.shadow_3d:
                     steps = max(1, min(15, self.shadow_steps))
@@ -165,11 +178,11 @@ class AssPreviewWidget(QWidget):
                         frac = i / steps
                         dx = shadow * frac * math.cos(angle_rad)
                         dy = shadow * frac * math.sin(angle_rad)
-                        p.fillPath(path.translated(dx, dy), back_q)
+                        p.fillPath(shadow_path.translated(dx, dy), back_q)
                 else:
                     dx = shadow * math.cos(angle_rad)
                     dy = shadow * math.sin(angle_rad)
-                    p.fillPath(path.translated(dx, dy), back_q)
+                    p.fillPath(shadow_path.translated(dx, dy), back_q)
 
             if outline_w > 0.0 and outl_q.alpha() > 0:
                 pen = QPen(

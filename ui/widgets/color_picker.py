@@ -61,7 +61,23 @@ class ImageDropper(QLabel):
         py = int(event.position().y()) - y_offset
 
         if 0 <= px < self.scaled_image.width() and 0 <= py < self.scaled_image.height():
-            color = self.scaled_image.pixelColor(px, py)
+            if (
+                self.source_image
+                and not self.source_image.isNull()
+                and self.scaled_image.width() > 0
+                and self.scaled_image.height() > 0
+            ):
+                src_x = min(
+                    self.source_image.width() - 1,
+                    int(px * self.source_image.width() / self.scaled_image.width()),
+                )
+                src_y = min(
+                    self.source_image.height() - 1,
+                    int(py * self.source_image.height() / self.scaled_image.height()),
+                )
+                color = self.source_image.pixelColor(src_x, src_y)
+            else:
+                color = self.scaled_image.pixelColor(px, py)
             self.colorPicked.emit(color)
 
 class PickedColorWidget(QWidget):
@@ -113,6 +129,7 @@ class PickedColorWidget(QWidget):
 
 class AnglePicker(QWidget):
     angleChanged = Signal(int)
+    angleCommitted = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -143,6 +160,10 @@ class AnglePicker(QWidget):
 
     def mouseMoveEvent(self, event):
         self.update_angle(event.position())
+
+    def mouseReleaseEvent(self, event):
+        self.update_angle(event.position())
+        self.angleCommitted.emit(self.angle)
 
     def update_angle(self, pos):
         center = self.rect().center()
@@ -221,12 +242,15 @@ class ChromaPickerWindow(QDialog):
         if path:
             self.load_image_path(path)
 
-    def load_image_path(self, path: str, auto_extract: bool = False):
+    def load_image_path(self, path: str, auto_extract: bool = False, pre_extracted_colors: list = None):
         """Programmatically load an image and optionally extract colors."""
         if Path(path).exists():
             self.dropper.load_image(path)
             self.extract_btn.setEnabled(True)
-            if auto_extract:
+            if pre_extracted_colors is not None:
+                self.set_palette(pre_extracted_colors)
+            elif auto_extract:
+                self.color_list.clear()
                 self.extract_palette_from_image()
 
     def add_color_to_list(self, color: QColor):

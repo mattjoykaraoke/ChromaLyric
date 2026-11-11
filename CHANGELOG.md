@@ -2,6 +2,25 @@
 
 All notable changes to ChromaLyric will be documented in this file.
 
+## [1.15.0] - 2026-11-10
+
+### Added
+- **Underline & Strikeout Options**: Added Underline and Strikeout checkboxes to the Typography drawer alongside Bold and Italic, complete with live preview rendering.
+- **Background Alpha Picker**: The "Pick BG…" color dialog now includes an alpha channel slider so you can dial in background transparency directly without having to type 8-digit hex codes manually.
+- **Modern Project Configuration**: Added `pyproject.toml` support and an automated unit test suite to keep the core ASS parser, 3D shadow engine, and color extraction rock solid.
+
+### Changed
+- **Smarter Palette Extraction**: Upgraded the image color extractor to sample across the entire image and prioritize vibrant, dominant shades rather than getting stuck on dark top-left corner or letterbox pixels.
+- **True Source-Pixel Dropper**: Clicking inside ChromaPicker now maps coordinates directly back to the original unscaled source image for 100% un-interpolated pixel color accuracy.
+- **Streamlined Architecture & Build**: Extracted preset management and timeline collision logic into dedicated core modules (`core/presets.py` and `core/collision.py`), trimmed unused Qt modules from the PyInstaller build for a smaller footprint, and updated the Inno Setup installer for `x64compatible` (Windows 11 ARM64 emulation) support.
+
+### Fixed
+- **Update Checker Version Math**: Fixed a string comparison quirk where older single-digit versions (like `v1.9.2`) could be misidentified as newer than `v1.14.x`, and added expandable release notes to the update prompt.
+- **1:1 Shadow & 3D Extrusion Preview**: Fixed the preview renderer so shadows and Pseudo-3D extrusions include the style's Outline thickness (`QPainterPathStroker`), matching FFmpeg and `libass` video renders identically instead of being partially hidden behind thick outlines. The spinboxes also now show a live change to the shadow as you click the arrows.
+- **Shadow Dial Undo History**: Dragging the radial shadow angle dial now previews smoothly in real time and only commits a single Undo step when you release the mouse button.
+- **Decimal Style Values & Repeated Saves**: Fixed `.ass` parsing so fractional Outline and Shadow values no longer reset to `0`, and ensured repeated saves preserve comments inside `[V4+ Styles]` without multiplying shadow layers.
+- **CLI & GUI Passthrough**: Fixed `--cli` combined with `--gui` and `--extract-theme` so the GUI opens your newly edited output file with the extracted palette ready in ChromaPicker, and attached console output when running CLI mode from a terminal.
+
 ## [1.14.8] - 2026-09-13
 
 ### Fixed

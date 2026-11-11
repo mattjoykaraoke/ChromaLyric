@@ -36,6 +36,8 @@ ChromaLyric focuses on style-level editing inside .ass subtitle files:
 * 📚 **Theme Library:** Save favorite color combinations as reusable presets
 * 💾 **Persistent Memory:** Custom colors and themes persist across app restarts
 * 🔄 **Import & Export:** Share creator color packs via .json files
+* ↩️ **Undo & Redo:** Full `Ctrl+Z` / `Ctrl+Y` history for worry-free experimentation
+* 📋 **Quick Copy:** Double-click any swatch label to copy its hex code to your clipboard
 
 __________________________________________________________________________________________
 
@@ -77,8 +79,9 @@ ________________________________________________________________________________
 ### 👁️ ChromaPicker (Image Color Extractor)
 Stop guessing hex codes. ChromaLyric 1.9.0 introduces a built-in, floating color extractor designed specifically for matching your karaoke styles to music video frames or anime episodes.
 
-* **Pixel-Perfect Extraction:** Load any `.jpg` or `.png` reference frame and click anywhere with the crosshair to grab the exact RGBA color.
-* **Extracted Palette History:** Every color you click is saved into a running swatch list alongside its exact hex code.
+* **Pixel-Perfect Extraction:** Load any `.jpg` or `.png` reference frame and click anywhere with the crosshair to grab the exact un-interpolated RGBA color.
+* **Auto Palette Extraction:** Click **"🎨 Extract 6 Colors"** to automatically pull a balanced 6-color palette of dominant and vibrant shades from your reference image.
+* **Extracted Palette History:** Every color you click or extract is saved into a running swatch list alongside its exact hex code.
 * **One-Click Routing:** Instantly send any extracted color directly to your active `.ass` style using the quick-transfer buttons: Highlight (H), Base (B), Outline (O), Shadow (S), or Preview Background (BG).
 * **Live UI Syncing:** The picker floats over your workspace, meaning your main preview window updates in real-time as you route colors—no closing dialogs or copy-pasting required.
 
@@ -111,6 +114,7 @@ ________________________________________________________________________________
 ChromaLyric now has a built-in typography editor that lets you select any installed typefaces, styles, and set font sizes.
 
 * Simply open the Typography panel with the checkbox to see all the options.
+* Toggle **Bold**, **Italic**, **Underline**, and **Strikeout** formatting with instant live preview.
 * Sync All Styles checkboxes makes all text styles in the `.ass` file use the same typeface and/or size settings (does not affect colors).
 * 🛡️ Snap to 100% prevents you from going over the 1080p borders by shrinking the font size to fit if you started out too big. 
 
@@ -118,7 +122,7 @@ ChromaLyric now has a built-in typography editor that lets you select any instal
 
 __________________________________________________________________________________________
 
-### 📺Video Background Preview
+### 📺 Video Background Preview
 You can set a video as a background to see if your text looks good against it.
 
 * Select "Load Video..." and you can watch the video play behind your lyrics.

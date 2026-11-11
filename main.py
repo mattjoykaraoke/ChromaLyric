@@ -1,23 +1,42 @@
+#!/usr/bin/env python3.14
 import sys
 import argparse
 import random
-import json
+import subprocess
 from pathlib import Path
+from typing import Optional
 
-from PySide6.QtCore import Qt, QSettings, QTimer
-from PySide6.QtGui import QColor, QIcon, QPalette, QImage
-from PySide6.QtWidgets import QApplication
+try:
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QColor, QIcon, QPalette, QImage
+    from PySide6.QtWidgets import QApplication
+except ModuleNotFoundError:
+    if not getattr(sys, "frozen", False) and sys.platform == "win32":
+        for ver in ("-3.14", "-3.13"):
+            try:
+                res = subprocess.run(["py", ver, "-c", "import PySide6"], capture_output=True)
+                if res.returncode == 0:
+                    sys.exit(subprocess.call(["py", ver, *sys.argv]))
+            except Exception:
+                pass
+    raise
 
-from core.utils import get_windows_accent_color, resource_path
+from core.utils import attach_console_if_needed, get_windows_accent_color, resource_path
 from core.project import KaraokeProject
-from core.ass_parser import style_set_color, style_get_color
+from core.ass_parser import style_set_color, style_get_int
 from core.colors import extract_palette_from_qimage
+from core.collision import compute_safe_font_size
+from core.presets import (
+    apply_extracted_colors_to_doc,
+    apply_preset_to_style,
+    load_presets_from_settings,
+)
 from ui.main_window import MainWindow
 
-APP_VERSION = "v1.14.8"
+APP_VERSION = "v1.15.0"
 BASE_PREVIEW_SCALE = 0.45
 
-def run_cli_mode(args):
+def run_cli_mode(args) -> Optional[str]:
     print(f"ChromaLyric {APP_VERSION} CLI Mode")
     print(f"Loading {args.file}...")
     project = KaraokeProject()
@@ -25,7 +44,7 @@ def run_cli_mode(args):
         project.load(args.file)
     except Exception as e:
         print(f"Error loading ASS file: {e}")
-        return
+        return None
 
     # Randomize
     if args.randomize:
@@ -39,32 +58,16 @@ def run_cli_mode(args):
     # Apply Preset
     if args.apply_preset:
         print(f"Applying preset: {args.apply_preset}")
-        settings = QSettings("MattJoy", "ChromaLyric")
-        saved_data = str(settings.value("theme_presets", "[]"))
-        try:
-            presets = json.loads(saved_data)
+        presets, is_corrupted = load_presets_from_settings()
+        if is_corrupted:
+            print("Error parsing presets: Theme Library data appears corrupted.")
+        else:
             target = next((p for p in presets if p.get("name", "").lower() == args.apply_preset.lower()), None)
             if target:
                 for st in project.doc.styles:
-                    style_set_color(st, "PrimaryColour", target["primary"])
-                    style_set_color(st, "SecondaryColour", target["secondary"])
-                    style_set_color(st, "OutlineColour", target["outline"])
-                    if "shadow_color" in target:
-                        style_set_color(st, "BackColour", target["shadow_color"])
-                    if "outline_thick" in target:
-                        st.fields["Outline"] = str(target["outline_thick"])
-                    if "shadow_dist" in target:
-                        st.fields["Shadow"] = str(target["shadow_dist"])
-                    if "shadow_angle" in target:
-                        st.fields["ChromaAngle"] = str(target["shadow_angle"])
-                    if "shadow_3d" in target:
-                        st.fields["Chroma3D"] = "True" if target["shadow_3d"] else "False"
-                    if "shadow_steps" in target:
-                        st.fields["ChromaSteps"] = str(target["shadow_steps"])
+                    apply_preset_to_style(st, target)
             else:
                 print(f"Preset '{args.apply_preset}' not found in library.")
-        except Exception as e:
-            print(f"Error parsing presets: {e}")
 
     # Extract Theme
     if args.extract_theme:
@@ -73,16 +76,7 @@ def run_cli_mode(args):
         if not img.isNull():
             colors = extract_palette_from_qimage(img, max_colors=6)
             if colors:
-                for st in project.doc.styles:
-                    style_set_color(st, "PrimaryColour", (*colors[0], 0))
-                    if len(colors) >= 2:
-                        style_set_color(st, "SecondaryColour", (*colors[1], 0))
-                    if len(colors) >= 3:
-                        style_set_color(st, "OutlineColour", (*colors[2], 0))
-                    if len(colors) >= 4:
-                        style_set_color(st, "BackColour", (*colors[3], 0))
-                if len(colors) >= 5:
-                    project.doc.bg_color = f"#{colors[4][0]:02X}{colors[4][1]:02X}{colors[4][2]:02X}"
+                apply_extracted_colors_to_doc(project.doc, colors)
             else:
                 print("No distinct colors found in image.")
         else:
@@ -102,21 +96,27 @@ def run_cli_mode(args):
 
     # Auto Safe Size
     if args.auto_safe_size:
-        print("Running safe size optimization (requires GUI logic)...")
-        app = QApplication.instance() or QApplication(sys.argv)
-        win = MainWindow(
-            app_version=APP_VERSION,
-            base_preview_scale=BASE_PREVIEW_SCALE,
-            check_updates=False,
-        )
-        win.project = project
-        for st in project.doc.styles:
-            win.styles_list.addItem(st.name)
-        if project.doc.styles:
-            win.styles_list.setCurrentRow(0)
-            win.snap_to_safe_size()
+        print("Running safe size optimization...")
+        if project.doc.styles and project.doc.parsed_dialogues:
+            first_st = project.doc.styles[0]
+            start_sz = style_get_int(first_st, "Fontsize", 48)
+            fname = first_st.fields.get("Fontname", "Arial")
+            is_bold = style_get_int(first_st, "Bold", 0) != 0
+            is_italic = style_get_int(first_st, "Italic", 0) != 0
+            safe_sz = compute_safe_font_size(
+                project.doc,
+                first_st,
+                start_sz,
+                fname,
+                is_bold,
+                is_italic,
+                sync_sz=True,
+                sync_tf=False,
+            )
+            for st in project.doc.styles:
+                st.fields["Fontsize"] = str(safe_sz)
         else:
-            print("No styles found; skipping safe size optimization.")
+            print("No styles or dialogues found; skipping safe size optimization.")
 
     out_path = args.out
     if not out_path:
@@ -124,8 +124,12 @@ def run_cli_mode(args):
     
     project.save(out_path)
     print(f"Saved successfully to: {out_path}")
+    return out_path
 
 def main():
+    if any(arg in ("--cli", "-h", "--help") for arg in sys.argv[1:]):
+        attach_console_if_needed()
+
     parser = argparse.ArgumentParser(description="ChromaLyric Application")
     parser.add_argument("file", nargs="?", help="Optional ASS file to open")
     parser.add_argument("--cli", action="store_true", help="Run completely headless in CLI mode")
@@ -143,11 +147,12 @@ def main():
 
     app = QApplication(sys.argv)
     
+    cli_out_path = None
     if args.cli:
         if not args.file:
             print("ERROR: Must provide an ASS file in --cli mode.")
             sys.exit(1)
-        run_cli_mode(args)
+        cli_out_path = run_cli_mode(args)
         if not args.gui:
             return
 
@@ -175,14 +180,19 @@ def main():
     
     win = MainWindow(app_version=APP_VERSION, base_preview_scale=BASE_PREVIEW_SCALE)
 
-    if args.file and Path(args.file).exists() and args.file.lower().endswith(".ass"):
-        win.load_ass(args.file)
+    file_to_load = cli_out_path if (cli_out_path and Path(cli_out_path).exists()) else args.file
+    if file_to_load and Path(file_to_load).exists() and file_to_load.lower().endswith(".ass"):
+        win.load_ass(file_to_load)
 
     if args.extract_theme:
         # Use a singleShot timer to ensure the window is rendered before we open the picker
         # this helps with image scaling and layout.
         abs_theme_path = str(Path(args.extract_theme).absolute())
-        QTimer.singleShot(100, lambda: win.extract_theme_from_path(abs_theme_path))
+        apply_in_gui = not bool(args.cli and cli_out_path)
+        QTimer.singleShot(
+            100,
+            lambda: win.extract_theme_from_path(abs_theme_path, apply_to_project=apply_in_gui),
+        )
 
     win.show()
     sys.exit(app.exec())

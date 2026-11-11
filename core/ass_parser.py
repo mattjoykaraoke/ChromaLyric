@@ -17,7 +17,16 @@ def style_get_int(style: AssStyle, key: str, default: int = 0) -> int:
     if v is None or v == "":
         return default
     try:
-        return int(v)
+        return int(round(float(v)))
+    except ValueError:
+        return default
+
+def style_get_float(style: AssStyle, key: str, default: float = 0.0) -> float:
+    v = style.fields.get(key)
+    if v is None or v == "":
+        return default
+    try:
+        return float(v)
     except ValueError:
         return default
 
@@ -274,18 +283,25 @@ class AssDoc:
         return all_dialogues, by_style, parsed_dialogues
 
     def save_as(self, out_path: str, bg_color_hex: Optional[str] = None) -> None:
-        new_style_lines = []
-        for st in self.styles:
-            clean_fields = {
-                k: v for k, v in st.fields.items() if not k.startswith("Chroma")
-            }
-            row = [clean_fields.get(col, "") for col in self.format_cols]
-            new_style_lines.append("Style: " + ",".join(row))
-
-        if self.style_line_indices:
+        if len(self.style_line_indices) == len(self.styles):
+            for idx, st in zip(self.style_line_indices, self.styles):
+                clean_fields = {
+                    k: v for k, v in st.fields.items() if not k.startswith("Chroma")
+                }
+                row = [clean_fields.get(col, "") for col in self.format_cols]
+                self.lines[idx] = "Style: " + ",".join(row)
+        elif self.style_line_indices:
+            new_style_lines = []
+            for st in self.styles:
+                clean_fields = {
+                    k: v for k, v in st.fields.items() if not k.startswith("Chroma")
+                }
+                row = [clean_fields.get(col, "") for col in self.format_cols]
+                new_style_lines.append("Style: " + ",".join(row))
             start = self.style_line_indices[0]
             end = self.style_line_indices[-1]
             self.lines[start : end + 1] = new_style_lines
+            self.style_line_indices = list(range(start, start + len(new_style_lines)))
 
         final_lines = []
 

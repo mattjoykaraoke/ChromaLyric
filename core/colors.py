@@ -232,9 +232,15 @@ def load_color_names() -> List[Tuple[str, int, int, int]]:
 
 
 CSS_COLORS_RGB = load_color_names()
+_EXACT_COLOR_MAP = {}
+for _name, _cr, _cg, _cb in CSS_COLORS_RGB:
+    _EXACT_COLOR_MAP.setdefault((_cr, _cg, _cb), _name)
 
 
 def nearest_color_name(r: int, g: int, b: int) -> str:
+    exact = _EXACT_COLOR_MAP.get((r, g, b))
+    if exact is not None:
+        return exact
     best_name = "Unknown"
     best_d = 10**18
     for name, cr, cg, cb in CSS_COLORS_RGB:
@@ -296,26 +302,68 @@ def extract_palette_from_qimage(
     img: QImage,
     max_colors: int = 6,
     min_dist_sq: int = 4000,
-    scale_size: int = 15,
+    scale_size: int = 48,
 ) -> List[Tuple[int, int, int]]:
-    """Extract distinct RGB colors from a QImage."""
+    """Extract distinct, representative RGB colors from across a QImage."""
     if img is None or img.isNull():
         return []
 
-    scaled = img.scaled(scale_size, scale_size)
-    colors: List[Tuple[int, int, int]] = []
-    for x in range(scaled.width()):
-        for y in range(scaled.height()):
+    from PySide6.QtCore import Qt
+
+    scaled = img.scaled(
+        scale_size,
+        scale_size,
+        Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+
+    # Bucket pixels slightly (quantize by 4) to measure frequency while keeping original RGB averages
+    buckets = {}
+    for y in range(scaled.height()):
+        for x in range(scaled.width()):
             c = scaled.pixelColor(x, y)
             r, g, b = c.red(), c.green(), c.blue()
-            if not any(
-                (r - er) ** 2 + (g - eg) ** 2 + (b - eb) ** 2 < min_dist_sq
-                for er, eg, eb in colors
-            ):
-                colors.append((r, g, b))
+            key = (r >> 2, g >> 2, b >> 2)
+            if key not in buckets:
+                buckets[key] = [0, 0, 0, 0]
+            entry = buckets[key]
+            entry[0] += 1
+            entry[1] += r
+            entry[2] += g
+            entry[3] += b
+
+    # Score each bucket by frequency combined with chromatic vibrancy so dull corner borders don't dominate
+    candidates = []
+    for count, sr, sg, sb in buckets.values():
+        r = round(sr / count)
+        g = round(sg / count)
+        b = round(sb / count)
+        max_c = max(r, g, b)
+        min_c = min(r, g, b)
+        chroma = max_c - min_c
+        # Boost colorful/saturated regions while still respecting dominant coverage
+        score = count * (1.0 + (chroma / 255.0) * 1.5)
+        candidates.append((score, r, g, b))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    colors: List[Tuple[int, int, int]] = []
+    for _, r, g, b in candidates:
+        if not any(
+            (r - er) ** 2 + (g - eg) ** 2 + (b - eb) ** 2 < min_dist_sq
+            for er, eg, eb in colors
+        ):
+            colors.append((r, g, b))
             if len(colors) >= max_colors:
                 break
-        if len(colors) >= max_colors:
-            break
+
+    # Fallback with relaxed distance if image has very few distinct shades
+    if len(colors) < max_colors:
+        for _, r, g, b in candidates:
+            if (r, g, b) not in colors:
+                colors.append((r, g, b))
+                if len(colors) >= max_colors:
+                    break
+
     return colors
 
