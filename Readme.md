@@ -26,7 +26,7 @@ ________________________________________________________________________________
 ### ✨ What It Does
 ChromaLyric focuses on style-level editing inside .ass subtitle files:
 
-* 🎨 **Edit Colors:** PrimaryColour, SecondaryColour, OutlineColour, and BackColour
+* 🎨 **Edit Colors:** PrimaryColour, SecondaryColour, OutlineColour, BackColour, and per-style **Outline Wipe** (`Wipe Outline`)
 * 🖥 **Live Preview:** Real-time preview of styles on a chosen color or video background 
   * Background colors with transparency (#00000000) will save as a comment to the .ass file for review purposes and upcoming feature to parse BG color to video without a second step.
 * 🎶 **Karaoke Simulation:** Always-on karaoke highlight simulation
@@ -46,7 +46,8 @@ ChromaLyric uses a simplified and predictable karaoke preview model:
 
 * **SecondaryColour** - Base lyric fill
 * **PrimaryColour** - Highlight swipe color
-* **OutlineColour** - Text outline
+* **OutlineColour** - Base text outline
+* **Outline Wipe (optional, per-style)** - Wiped text outline color (`ChromaOutlineWipe`)
 * **BackColour** - Shadow
 
 This mirrors common karaoke rendering behavior and makes color iteration intuitive.
@@ -69,8 +70,8 @@ ________________________________________________________________________________
 ### 📚 The Theme Library
 ChromaLyric includes a built-in Preset Manager to speed up your workflow:
 
-* Dial in your Highlight, Base, Outline, and Shadow colors.
-* Click **"Save Current"** to add it to your persistent library.
+* Dial in your Highlight, Base, Outline, **Outline Wipe** (enabled/disabled per style), and Shadow colors.
+* Click **"Save Current"** to add it to your persistent library (every saved preset explicitly records whether Outline Wipe is enabled, and applying older legacy presets defaults Outline Wipe to off until updated).
 * Double-click any saved preset to instantly apply it to your current ASS style.
 * Export your library as a `.json` file to back it up or share it.
 
@@ -82,10 +83,20 @@ Stop guessing hex codes. ChromaLyric 1.9.0 introduces a built-in, floating color
 * **Pixel-Perfect Extraction:** Load any `.jpg` or `.png` reference frame and click anywhere with the crosshair to grab the exact un-interpolated RGBA color.
 * **Auto Palette Extraction:** Click **"🎨 Extract 6 Colors"** to automatically pull a balanced 6-color palette of dominant and vibrant shades from your reference image.
 * **Extracted Palette History:** Every color you click or extract is saved into a running swatch list alongside its exact hex code.
-* **One-Click Routing:** Instantly send any extracted color directly to your active `.ass` style using the quick-transfer buttons: Highlight (H), Base (B), Outline (O), Shadow (S), or Preview Background (BG).
+* **One-Click Routing:** Instantly send any extracted color directly to your active `.ass` style using the quick-transfer buttons: Highlight (H), Base (B), Outline (O), Outline Wipe (OW), Shadow (S), or Preview Background (BG).
 * **Live UI Syncing:** The picker floats over your workspace, meaning your main preview window updates in real-time as you route colors—no closing dialogs or copy-pasting required.
 
 ![ChromaLyric Screenshot](assets/Screenshot2.png)
+
+__________________________________________________________________________________________
+
+### ✨ Per-Style Outline Wipe
+Standard `.ass` subtitles only have one static `OutlineColour` per style. ChromaLyric lets you enable and customize an independent **Outline Wipe** color **per style** (for example, turning Outline Wipe on for `Style01_Default` while leaving it off for `Style02_Male` in a duet, giving you finer per-style control alongside Matt Joy Karaoke Builder's project-wide toggle):
+
+* **Per-Style Toggle & Swatch:** Check **`Outline Wipe`** in **Style Colors** for any style to pick a separate **Wipe Outline** color (or right-click either outline swatch to **Swap Outline & Wipe Outline**).
+* **Non-Destructive `\iclip`/`\clip` Baking:** When saved, ChromaLyric generates synchronized `\iclip` (base) and `\clip` (`Effect=ChromaOutlineWipe`) layers calibrated to `libass` font metrics, stacking cleanly above 2D (`ChromaShadow2D`) and Pseudo-3D (`ChromaShadow`) shadows. Original `\k`/`\kf` timings remain intact so changing fonts, sizes, or toggling Outline Wipe back off is always lossless and non-destructive, and files exported from Matt Joy Karaoke Builder carry `; chromalyric_style_meta:` automatically.
+
+![ChromaLyric Outline Wipe](assets/Screenshot5.png)
 
 __________________________________________________________________________________________
 

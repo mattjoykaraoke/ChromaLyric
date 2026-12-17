@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chromalyric"
-version = "1.15.0"
+version = "1.16.0"
 description = "Desktop tool for previewing and editing ASS subtitle style colors with real-time karaoke visualization."
 readme = "README.md"
 requires-python = ">=3.11"

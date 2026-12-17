@@ -2,6 +2,20 @@
 
 All notable changes to ChromaLyric will be documented in this file.
 
+## [1.16.0] - 2026-12-17
+
+### Added
+- **Per-Style Outline Wipe Editing & Live Preview (`Style Colors`):**
+  - Added an independent **`Outline Wipe`** checkbox and **`Wipe Outline`** color swatch per style in **Style Colors**, plus a right-click **`Swap Outline & Wipe Outline`** context menu and a new **`OW`** quick-transfer button in **ChromaPicker**.
+  - Updated the live karaoke preview (`AssPreviewWidget`) to render the wiped outline color smoothly across the karaoke swipe progress bar.
+  - Because Outline Wipe is stored **per style**, you can turn Outline Wipe on for some styles (e.g., `[A]` Lead) and leave it off for others (e.g., `[B]` Harmony) within the same `.ass` file—providing finer per-style control than Matt Joy Karaoke Builder's project-wide toggle.
+- **Non-Destructive `\iclip`/`\clip` ASS Baking & Shadow Stacking:**
+  - Because standard `.ass` files have no native outline-wipe color field, ChromaLyric bakes smooth left-to-right `\iclip`/`\clip` layers (`Effect=ChromaOutlineWipe`) on save using `libass`-calibrated font measurements, recalculating clip boundaries whenever typeface, font size, or outline changes.
+  - Automatically stacks cleanly above 2D shadows (`ChromaShadow2D`) and Pseudo-3D extrusions (`ChromaShadow`), preserves original `\k`/`\kf` tags for lossless round-tripping, removes wipe layers cleanly when unchecked, and restores state from `; chromalyric_style_meta:` (including files exported from Matt Joy Karaoke Builder).
+- **Theme Library & CLI Support:**
+  - Theme Library presets now explicitly record `outline_wipe` (`true`/`false`) and `outline_wipe_color` (when set); applying older legacy presets resets Outline Wipe to `false` unless updated.
+  - Added `--outline-wipe` (`true`/`false`) and `--outline-wipe-color` (`#RRGGBB` or `&HAABBGGRR`) CLI flags, plus `--randomize` support when Outline Wipe is active.
+
 ## [1.15.0] - 2026-11-10
 
 ### Added

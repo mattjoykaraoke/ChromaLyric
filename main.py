@@ -33,7 +33,7 @@ from core.presets import (
 )
 from ui.main_window import MainWindow
 
-APP_VERSION = "v1.15.0"
+APP_VERSION = "v1.16.0"
 BASE_PREVIEW_SCALE = 0.45
 
 def run_cli_mode(args) -> Optional[str]:
