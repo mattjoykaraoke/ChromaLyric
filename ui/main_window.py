@@ -289,10 +289,21 @@ class MainWindow(QMainWindow):
         self.sw_highlight = SwatchControl("Highlight (PrimaryColour)")
         self.sw_base = SwatchControl("Base (SecondaryColour)")
         self.sw_outline = SwatchControl("Outline (OutlineColour)")
+        self.outline_wipe_cb = QCheckBox("Outline Wipe")
+        self.outline_wipe_cb.setStyleSheet("color: white; font-weight: 800; font-size: 14px;")
+        self.outline_wipe_cb.setChecked(False)
+        self.outline_wipe_cb.setEnabled(False)
+        self.outline_wipe_cb.toggled.connect(self.on_outline_wipe_toggled)
+
+        self.sw_outline_wipe = SwatchControl("Outline Wipe")
+        self.sw_outline_wipe.title_lbl.hide()
+        self.sw_outline_wipe.layout().setContentsMargins(0, 0, 0, 0)
+        self.sw_outline_wipe.setEnabled(False)
 
         self.sw_highlight.clicked.connect(lambda: self.pick_color("PrimaryColour"))
         self.sw_base.clicked.connect(lambda: self.pick_color("SecondaryColour"))
         self.sw_outline.clicked.connect(lambda: self.pick_color("OutlineColour"))
+        self.sw_outline_wipe.clicked.connect(lambda: self.pick_color("ChromaOutlineWipeColor"))
 
         self.sw_highlight.swatch_btn.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu
@@ -304,6 +315,19 @@ class MainWindow(QMainWindow):
             self.show_swap_menu
         )
         self.sw_base.swatch_btn.customContextMenuRequested.connect(self.show_swap_menu)
+
+        self.sw_outline.swatch_btn.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.sw_outline_wipe.swatch_btn.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.sw_outline.swatch_btn.customContextMenuRequested.connect(
+            self.show_outline_swap_menu
+        )
+        self.sw_outline_wipe.swatch_btn.customContextMenuRequested.connect(
+            self.show_outline_swap_menu
+        )
 
         self.outline_spin = QSpinBox()
         self.outline_spin.setRange(0, 20)
@@ -327,7 +351,18 @@ class MainWindow(QMainWindow):
         outline_container = QWidget()
         outline_container.setLayout(outline_row)
 
+        outline_wipe_col = QVBoxLayout()
+        outline_wipe_col.setContentsMargins(6, 6, 6, 6)
+        outline_wipe_col.setSpacing(6)
+        outline_wipe_col.addWidget(
+            self.outline_wipe_cb, alignment=Qt.AlignmentFlag.AlignCenter
+        )
+        outline_wipe_col.addWidget(self.sw_outline_wipe)
+        outline_wipe_container = QWidget()
+        outline_wipe_container.setLayout(outline_wipe_col)
+
         colors_layout.addWidget(outline_container)
+        colors_layout.addWidget(outline_wipe_container)
         colors_box.setLayout(colors_layout)
 
         # ---- NEW: Typography Controls ----
@@ -849,6 +884,19 @@ class MainWindow(QMainWindow):
         self.project.commit_change()
         self.preview.update()
 
+    def on_outline_wipe_toggled(self, checked: bool):
+        self.sw_outline_wipe.setEnabled(checked)
+        st = self.current_style()
+        if not st:
+            return
+        st.fields["ChromaOutlineWipe"] = "True" if checked else "False"
+        if checked and "ChromaOutlineWipeColor" not in st.fields:
+            seed = style_get_color(st, "OutlineColour") or (0, 0, 0, 0)
+            style_set_color(st, "ChromaOutlineWipeColor", seed)
+            self.sw_outline_wipe.set_rgba(seed)
+        self.project.commit_change()
+        self.preview.update()
+
     def on_shadow_group_toggled(self, checked: bool):
         self.shadow_body.setVisible(checked)
         self.shadow_distance.setEnabled(checked)
@@ -1018,6 +1066,12 @@ class MainWindow(QMainWindow):
             self.sw_highlight.set_rgba(None)
             self.sw_base.set_rgba(None)
             self.sw_outline.set_rgba(None)
+            self.sw_outline_wipe.set_rgba(None)
+            self.sw_outline_wipe.setEnabled(False)
+            self.outline_wipe_cb.blockSignals(True)
+            self.outline_wipe_cb.setChecked(False)
+            self.outline_wipe_cb.setEnabled(False)
+            self.outline_wipe_cb.blockSignals(False)
             self.sw_shadow.set_rgba(None)
 
             self.outline_spin.blockSignals(True)
@@ -1068,6 +1122,15 @@ class MainWindow(QMainWindow):
         self.sw_highlight.set_rgba(style_get_color(st, "PrimaryColour"))
         self.sw_base.set_rgba(style_get_color(st, "SecondaryColour"))
         self.sw_outline.set_rgba(style_get_color(st, "OutlineColour"))
+
+        has_outline_wipe = st.fields.get("ChromaOutlineWipe", "False") == "True"
+        self.outline_wipe_cb.setEnabled(True)
+        self.outline_wipe_cb.blockSignals(True)
+        self.outline_wipe_cb.setChecked(has_outline_wipe)
+        self.outline_wipe_cb.blockSignals(False)
+        wo_rgba = style_get_color(st, "ChromaOutlineWipeColor") or style_get_color(st, "OutlineColour")
+        self.sw_outline_wipe.set_rgba(wo_rgba)
+        self.sw_outline_wipe.setEnabled(has_outline_wipe)
 
         self.outline_spin.blockSignals(True)
         self.outline_spin.setValue(style_get_int(st, "Outline", 0))
@@ -1207,9 +1270,15 @@ class MainWindow(QMainWindow):
             # But the Background case above works even without a style selected.
             return
 
-        current = style_get_color(st, target) or (255, 255, 255, 0)
+        current = style_get_color(st, target)
+        if current is None and target == "ChromaOutlineWipeColor":
+            current = style_get_color(st, "OutlineColour")
+        if current is None:
+            current = (255, 255, 255, 0)
         alpha = current[3]
         style_set_color(st, target, (color.red(), color.green(), color.blue(), alpha))
+        if target == "ChromaOutlineWipeColor":
+            st.fields["ChromaOutlineWipe"] = "True"
         self.save_custom_colors()
         self.project.commit_change()
         self.on_style_selected(self.styles_list.currentRow())
@@ -1222,7 +1291,11 @@ class MainWindow(QMainWindow):
         if not st:
             return
 
-        current = style_get_color(st, key) or (255, 255, 255, 0)
+        current = style_get_color(st, key)
+        if current is None and key == "ChromaOutlineWipeColor":
+            current = style_get_color(st, "OutlineColour")
+        if current is None:
+            current = (255, 255, 255, 0)
         r, g, b, a = current
 
         chosen = QColorDialog.getColor(QColor(r, g, b), self, f"Pick {key}")
@@ -1266,6 +1339,26 @@ class MainWindow(QMainWindow):
         action = menu.exec(QCursor.pos())
         if action == swap_action:
             self.swap_highlight_base()
+
+    def swap_outline_colors(self):
+        st = self.current_style()
+        if not st:
+            return
+        outl = style_get_color(st, "OutlineColour") or (0, 0, 0, 0)
+        wo = style_get_color(st, "ChromaOutlineWipeColor") or outl
+        style_set_color(st, "OutlineColour", wo)
+        style_set_color(st, "ChromaOutlineWipeColor", outl)
+        self.project.commit_change()
+        self.on_style_selected(self.styles_list.currentRow())
+        self.preview.update()
+
+    def show_outline_swap_menu(self, pos):
+        menu = QMenu(self)
+        swap_action = menu.addAction("🔄 Swap Outline && Wipe Outline")
+
+        action = menu.exec(QCursor.pos())
+        if action == swap_action:
+            self.swap_outline_colors()
 
     def save_file(self):
         if not self.project.doc or not self.project.current_path:
@@ -1547,6 +1640,8 @@ class MainWindow(QMainWindow):
         elif action == update_action:
             colors = self.get_current_style_colors()
             if colors:
+                if "outline_wipe_color" not in colors and not colors.get("outline_wipe", False):
+                    self.presets[row].pop("outline_wipe_color", None)
                 self.presets[row].update(colors)
                 self.save_presets_to_storage()
                 QMessageBox.information(

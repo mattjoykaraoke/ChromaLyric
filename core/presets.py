@@ -20,7 +20,7 @@ def extract_style_preset_data(
     shadow_steps: int = 10,
 ) -> Dict[str, Any]:
     """Build a preset dictionary from an AssStyle and shadow settings."""
-    return {
+    data: Dict[str, Any] = {
         "primary": style_get_color(st, "PrimaryColour") or (255, 255, 255, 0),
         "secondary": style_get_color(st, "SecondaryColour") or (255, 255, 0, 0),
         "outline": style_get_color(st, "OutlineColour") or (0, 0, 0, 0),
@@ -30,7 +30,12 @@ def extract_style_preset_data(
         "shadow_angle": shadow_angle,
         "shadow_3d": shadow_3d,
         "shadow_steps": shadow_steps,
+        "outline_wipe": st.fields.get("ChromaOutlineWipe", "False") == "True",
     }
+    wo_col = style_get_color(st, "ChromaOutlineWipeColor")
+    if wo_col is not None:
+        data["outline_wipe_color"] = wo_col
+    return data
 
 
 def apply_preset_to_style(st: AssStyle, preset: Dict[str, Any]) -> None:
@@ -51,6 +56,9 @@ def apply_preset_to_style(st: AssStyle, preset: Dict[str, Any]) -> None:
         st.fields["Chroma3D"] = "True" if preset["shadow_3d"] else "False"
     if "shadow_steps" in preset:
         st.fields["ChromaSteps"] = str(preset["shadow_steps"])
+    st.fields["ChromaOutlineWipe"] = "True" if preset.get("outline_wipe", False) else "False"
+    if "outline_wipe_color" in preset and preset["outline_wipe_color"] is not None:
+        style_set_color(st, "ChromaOutlineWipeColor", tuple(preset["outline_wipe_color"]))
 
 
 def apply_extracted_colors_to_doc(
@@ -71,6 +79,8 @@ def apply_extracted_colors_to_doc(
             current_back = style_get_color(st, "BackColour")
             back_alpha = current_back[3] if current_back else 0
             style_set_color(st, "BackColour", (*colors[3], back_alpha))
+        if len(colors) >= 6 and st.fields.get("ChromaOutlineWipe", "False") == "True":
+            style_set_color(st, "ChromaOutlineWipeColor", (*colors[5], 0))
 
     if len(colors) >= 5:
         bg_col = QColor(colors[4][0], colors[4][1], colors[4][2])

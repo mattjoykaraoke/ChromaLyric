@@ -6,6 +6,13 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from core.colors import parse_ass_color, format_ass_color, strip_ass_tags
+from core.outline_wipe import (
+    compute_dialogue_clip_tags,
+    format_fill_override,
+    format_outline_override,
+    strip_baked_outline_wipe_prefix,
+    strip_karaoke_tags,
+)
 
 @dataclass
 class AssStyle:
@@ -40,7 +47,7 @@ def style_get_color(style: AssStyle, key: str) -> Optional[Tuple[int, int, int, 
         return None
 
 def style_set_color(style: AssStyle, key: str, rgba: Tuple[int, int, int, int]) -> None:
-    if key not in style.fields:
+    if key not in style.fields and not key.startswith("Chroma"):
         # If the style doesn't have this field in its format, we just skip it
         # rather than crashing the UI.
         return
@@ -57,6 +64,8 @@ class AssDoc:
     dialogues_by_style: Dict[str, List[str]]
     bg_color: Optional[str]
     parsed_dialogues: List[Dict]
+    play_res_x: int = 1920
+    play_res_y: int = 1080
 
     @staticmethod
     def load(path: str) -> "AssDoc":
@@ -66,29 +75,78 @@ class AssDoc:
         lines = []
         bg_color = None
         style_meta_json = None
+        play_res_x = 1920
+        play_res_y = 1080
         detected_3d_styles = set()
+        detected_outline_wipe_styles = set()
+        detected_outline_wipe_colors: Dict[str, str] = {}
         shadow_layers_by_event = {}
 
         for l in raw_lines:
+            l_low = l.strip().lower()
+            if l_low.startswith("playresx:"):
+                try:
+                    play_res_x = max(1, int(round(float(l.split(":", 1)[1].strip()))))
+                except ValueError:
+                    pass
+            elif l_low.startswith("playresy:"):
+                try:
+                    play_res_y = max(1, int(round(float(l.split(":", 1)[1].strip()))))
+                except ValueError:
+                    pass
+
             if l.startswith("Dialogue:"):
                 parts = l.split(":", 1)[1].split(",", 9)
                 if len(parts) == 10:
                     layer, start, end, stylename, name, ml, mr, mv, effect, d_text = parts
                     stylename = stylename.strip()
-                    if effect.strip().startswith("ChromaShadow"):
+                    effect_s = effect.strip()
+                    if effect_s.startswith("ChromaShadow2D"):
+                        continue
+                    if effect_s.startswith("ChromaShadow"):
                         detected_3d_styles.add(stylename)
                         key = (start.strip(), end.strip(), stylename)
                         shadow_layers_by_event[key] = shadow_layers_by_event.get(key, 0) + 1
                         continue
-                    if ("\\xshad0" in d_text or "\\xshad0.00" in d_text) and ("\\yshad0" in d_text or "\\yshad0.00" in d_text):
-                        detected_3d_styles.add(stylename)
-                        clean_d_text = re.sub(r"\{\\xshad0(?:\.00)?\\yshad0(?:\.00)?\}", "", d_text)
+                    if effect_s.startswith("ChromaOutlineWipe"):
+                        detected_outline_wipe_styles.add(stylename)
+                        if stylename not in detected_outline_wipe_colors:
+                            c_m = re.search(r"\\3c(&H[0-9A-Fa-f]+&?)", d_text)
+                            if c_m:
+                                col_val = c_m.group(1).rstrip("&")
+                                a_m = re.search(r"\\3a&H([0-9A-Fa-f]{2})&?", d_text)
+                                hex_part = col_val[2:].upper()
+                                if len(hex_part) == 6:
+                                    aa = a_m.group(1).upper() if a_m else "00"
+                                    col_val = f"&H{aa}{hex_part}"
+                                elif len(hex_part) == 8 and a_m:
+                                    col_val = f"&H{a_m.group(1).upper()}{hex_part[2:]}"
+                                detected_outline_wipe_colors[stylename] = col_val
+                        continue
+
+                    clean_d_text, had_iclip, had_wipe_zero_shad = strip_baked_outline_wipe_prefix(d_text)
+                    if had_iclip:
+                        detected_outline_wipe_styles.add(stylename)
+
+                    has_zero_shad = (
+                        had_wipe_zero_shad
+                        or (
+                            ("\\xshad0" in clean_d_text or "\\xshad0.00" in clean_d_text)
+                            and ("\\yshad0" in clean_d_text or "\\yshad0.00" in clean_d_text)
+                        )
+                    )
+                    if has_zero_shad:
+                        if not had_iclip:
+                            detected_3d_styles.add(stylename)
+                        clean_d_text = re.sub(r"\{\\xshad0(?:\.00)?\\yshad0(?:\.00)?\}", "", clean_d_text)
                         try:
                             l_int = int(layer)
                             if l_int > 0:
                                 layer = str(l_int - 1)
                         except ValueError:
                             pass
+
+                    if clean_d_text != d_text or has_zero_shad:
                         prefix = l.split(":", 1)[0]
                         l = f"{prefix}:{layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{clean_d_text}"
             elif l.startswith("; kbputils_background_1.0 color:"):
@@ -157,6 +215,10 @@ class AssDoc:
                     st.fields["Chroma3D"] = "True" if sm["is_3d"] else "False"
                 if "steps" in sm:
                     st.fields["ChromaSteps"] = str(sm["steps"])
+                if "outline_wipe" in sm:
+                    st.fields["ChromaOutlineWipe"] = "True" if sm["outline_wipe"] else "False"
+                if "outline_wipe_color" in sm:
+                    st.fields["ChromaOutlineWipeColor"] = str(sm["outline_wipe_color"])
 
             # Fallback for 3D & steps if not present in metadata
             if "Chroma3D" not in st.fields and st.name in detected_3d_styles:
@@ -164,6 +226,11 @@ class AssDoc:
                 counts = [c for (s, e, sname), c in shadow_layers_by_event.items() if sname == st.name]
                 if counts:
                     st.fields["ChromaSteps"] = str(max(1, min(15, max(counts))))
+
+            if "ChromaOutlineWipe" not in st.fields and st.name in detected_outline_wipe_styles:
+                st.fields["ChromaOutlineWipe"] = "True"
+            if "ChromaOutlineWipeColor" not in st.fields and st.name in detected_outline_wipe_colors:
+                st.fields["ChromaOutlineWipeColor"] = detected_outline_wipe_colors[st.name]
 
             # Fallback for angle from dialogue tags if not present in metadata
             if "ChromaAngle" not in st.fields:
@@ -201,6 +268,8 @@ class AssDoc:
             dialogues_by_style=by_style,
             bg_color=bg_color,
             parsed_dialogues=parsed_dialogues,
+            play_res_x=play_res_x,
+            play_res_y=play_res_y,
         )
 
     @staticmethod
@@ -326,13 +395,85 @@ class AssDoc:
                         is_3d = target_style.fields.get("Chroma3D", "False") == "True"
                         steps = int(target_style.fields.get("ChromaSteps", 10))
                         shadow_dist = float(target_style.fields.get("Shadow", 0))
+                        outline_wipe_on = target_style.fields.get("ChromaOutlineWipe", "False") == "True"
+
+                        clean_text = re.sub(r"\\[xy]?shad[0-9.-]+", "", text)
+                        clean_text = clean_text.replace("{}", "")
+
+                        clips = None
+                        if outline_wipe_on and not stylename.endswith("_fixed"):
+                            try:
+                                ev_ml = float(ml or 0)
+                            except ValueError:
+                                ev_ml = 0.0
+                            try:
+                                ev_mr = float(mr or 0)
+                            except ValueError:
+                                ev_mr = 0.0
+                            clips = compute_dialogue_clip_tags(
+                                clean_text,
+                                fontname=target_style.fields.get("Fontname", "Arial"),
+                                fontsize=style_get_float(target_style, "Fontsize", 48.0),
+                                bold=style_get_int(target_style, "Bold", 0) != 0,
+                                italic=style_get_int(target_style, "Italic", 0) != 0,
+                                scale_x=style_get_float(target_style, "ScaleX", 100.0),
+                                spacing=style_get_float(target_style, "Spacing", 0.0),
+                                outline_w=style_get_float(target_style, "Outline", 0.0),
+                                style_alignment=style_get_int(target_style, "Alignment", 2),
+                                style_margin_l=style_get_float(target_style, "MarginL", 0.0),
+                                style_margin_r=style_get_float(target_style, "MarginR", 0.0),
+                                event_margin_l=ev_ml,
+                                event_margin_r=ev_mr,
+                                play_res_x=float(self.play_res_x or 1920),
+                                play_res_y=float(self.play_res_y or 1080),
+                            )
 
                         if shadow_dist > 0:
                             angle_rad = math.radians(angle)
                             base_layer = int(layer)
 
-                            clean_text = re.sub(r"\\[xy]?shad[0-9.-]+", "", text)
-                            clean_text = clean_text.replace("{}", "")
+                            if clips is not None:
+                                iclip_tags, clip_tags = clips
+                                if is_3d:
+                                    for i in range(steps, 0, -1):
+                                        frac = i / steps
+                                        dx = shadow_dist * frac * math.cos(angle_rad)
+                                        dy = shadow_dist * frac * math.sin(angle_rad)
+                                        override = f"{{\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
+                                        shadow_effect = (
+                                            f"ChromaShadow;{effect}"
+                                            if effect
+                                            else "ChromaShadow"
+                                        )
+                                        layer_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{shadow_effect},{override}{clean_text}"
+                                        final_lines.append(f"{prefix}:{layer_payload}")
+                                else:
+                                    dx = shadow_dist * math.cos(angle_rad)
+                                    dy = shadow_dist * math.sin(angle_rad)
+                                    override = f"{{\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
+                                    shadow_effect = (
+                                        f"ChromaShadow2D;{effect}"
+                                        if effect
+                                        else "ChromaShadow2D"
+                                    )
+                                    layer_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{shadow_effect},{override}{clean_text}"
+                                    final_lines.append(f"{prefix}:{layer_payload}")
+
+                                sec_rgba = style_get_color(target_style, "SecondaryColour") or (255, 255, 255, 0)
+                                wo_rgba = (
+                                    style_get_color(target_style, "ChromaOutlineWipeColor")
+                                    or style_get_color(target_style, "OutlineColour")
+                                    or (0, 0, 0, 0)
+                                )
+                                base_fill_tag = format_fill_override(sec_rgba)
+                                wipe_out_tag = format_outline_override(wo_rgba)
+                                wipe_effect = f"ChromaOutlineWipe;{effect}" if effect else "ChromaOutlineWipe"
+
+                                base_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{\\xshad0\\yshad0{base_fill_tag}{iclip_tags}}}{clean_text}"
+                                wipe_payload = f"{base_layer + 2},{start},{end},{stylename},{name},{ml},{mr},{mv},{wipe_effect},{{\\xshad0\\yshad0{wipe_out_tag}{clip_tags}}}{strip_karaoke_tags(clean_text)}"
+                                final_lines.append(f"{prefix}:{base_payload}")
+                                final_lines.append(f"{prefix}:{wipe_payload}")
+                                continue
 
                             if is_3d:
                                 for i in range(steps, 0, -1):
@@ -360,10 +501,6 @@ class AssDoc:
                                 final_lines.append(f"{prefix}:{single_payload}")
                                 continue
                         else:
-                            # If shadow_dist is 0, clean any existing shadow tags from the dialogue text
-                            clean_text = re.sub(r"\\[xy]?shad[0-9.-]+", "", text)
-                            clean_text = clean_text.replace("{}", "")
-                            
                             # If it was a 3D top layer (indicated by having xshad0/yshad0 and layer > 0), decrement layer back to original
                             new_layer = layer
                             if ("\\xshad0" in text or "\\xshad0.00" in text) and ("\\yshad0" in text or "\\yshad0.00" in text):
@@ -373,7 +510,26 @@ class AssDoc:
                                         new_layer = str(layer_int - 1)
                                 except ValueError:
                                     pass
-                            
+
+                            if clips is not None:
+                                iclip_tags, clip_tags = clips
+                                base_layer = int(new_layer)
+                                sec_rgba = style_get_color(target_style, "SecondaryColour") or (255, 255, 255, 0)
+                                wo_rgba = (
+                                    style_get_color(target_style, "ChromaOutlineWipeColor")
+                                    or style_get_color(target_style, "OutlineColour")
+                                    or (0, 0, 0, 0)
+                                )
+                                base_fill_tag = format_fill_override(sec_rgba)
+                                wipe_out_tag = format_outline_override(wo_rgba)
+                                wipe_effect = f"ChromaOutlineWipe;{effect}" if effect else "ChromaOutlineWipe"
+
+                                base_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{{base_fill_tag}{iclip_tags}}}{clean_text}"
+                                wipe_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{wipe_effect},{{{wipe_out_tag}{clip_tags}}}{strip_karaoke_tags(clean_text)}"
+                                final_lines.append(f"{prefix}:{base_payload}")
+                                final_lines.append(f"{prefix}:{wipe_payload}")
+                                continue
+
                             if clean_text != text or new_layer != layer:
                                 clean_payload = f"{new_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{clean_text}"
                                 final_lines.append(f"{prefix}:{clean_payload}")
@@ -405,6 +561,10 @@ class AssDoc:
                     meta["steps"] = int(round(float(st.fields["ChromaSteps"])))
                 except ValueError:
                     pass
+            if "ChromaOutlineWipe" in st.fields:
+                meta["outline_wipe"] = st.fields["ChromaOutlineWipe"] == "True"
+            if "ChromaOutlineWipeColor" in st.fields:
+                meta["outline_wipe_color"] = st.fields["ChromaOutlineWipeColor"]
             if meta:
                 style_meta[st.name] = meta
 

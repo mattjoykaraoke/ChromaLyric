@@ -196,13 +196,40 @@ class AssPreviewWidget(QWidget):
 
             p.fillPath(path, sec_q)
 
-            if prim_q.alpha() > 0:
+            outline_wipe_on = st.fields.get("ChromaOutlineWipe", "False") == "True"
+            wipe_outl_rgba = style_get_color(st, "ChromaOutlineWipeColor") or outl
+            wipe_outl_q = QColor(
+                wipe_outl_rgba[0],
+                wipe_outl_rgba[1],
+                wipe_outl_rgba[2],
+                ass_alpha_to_qt(wipe_outl_rgba[3]),
+            )
+
+            if prim_q.alpha() > 0 or (outline_wipe_on and outline_w > 0.0 and wipe_outl_q.alpha() > 0):
                 bounds = path.boundingRect()
                 clip_w = bounds.width() * self.karaoke_progress
-                clip = bounds.adjusted(0, 0, -(bounds.width() - clip_w), 0)
+                pad_y = outline_w + 4.0
+                pad_left = outline_w + 4.0 if self.karaoke_progress > 0.0 else 0.0
+                pad_right = outline_w + 4.0 if self.karaoke_progress >= 1.0 else 0.0
+                clip = bounds.adjusted(
+                    -pad_left,
+                    -pad_y,
+                    -(bounds.width() - clip_w) + pad_right,
+                    pad_y,
+                )
                 p.save()
                 p.setClipRect(clip)
-                p.fillPath(path, prim_q)
+                if outline_wipe_on and outline_w > 0.0 and wipe_outl_q.alpha() > 0:
+                    wipe_pen = QPen(
+                        wipe_outl_q,
+                        outline_w * 2.0,
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin,
+                    )
+                    p.strokePath(path, wipe_pen)
+                if prim_q.alpha() > 0:
+                    p.fillPath(path, prim_q)
                 p.restore()
 
         p.end()

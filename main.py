@@ -24,7 +24,7 @@ except ModuleNotFoundError:
 from core.utils import attach_console_if_needed, get_windows_accent_color, resource_path
 from core.project import KaraokeProject
 from core.ass_parser import style_set_color, style_get_int
-from core.colors import extract_palette_from_qimage
+from core.colors import extract_palette_from_qimage, parse_ass_color
 from core.collision import compute_safe_font_size
 from core.presets import (
     apply_extracted_colors_to_doc,
@@ -54,6 +54,8 @@ def run_cli_mode(args) -> Optional[str]:
             style_set_color(st, "SecondaryColour", (random.randint(0,255), random.randint(0,255), random.randint(0,255), 0))
             style_set_color(st, "OutlineColour", (random.randint(0,255), random.randint(0,255), random.randint(0,255), 0))
             style_set_color(st, "BackColour", (random.randint(0,255), random.randint(0,255), random.randint(0,255), 100))
+            if st.fields.get("ChromaOutlineWipe", "False") == "True":
+                style_set_color(st, "ChromaOutlineWipeColor", (random.randint(0,255), random.randint(0,255), random.randint(0,255), 0))
 
     # Apply Preset
     if args.apply_preset:
@@ -93,6 +95,27 @@ def run_cli_mode(args) -> Optional[str]:
 
     if args.bake_3d_shadows:
         print("Baking 3D shadows is implicitly enabled when saving ASS file.")
+
+    # Outline Wipe
+    if args.outline_wipe is not None or args.outline_wipe_color:
+        parsed_wo_rgba = None
+        if args.outline_wipe_color:
+            raw_c = args.outline_wipe_color.strip()
+            if raw_c.startswith("#"):
+                qc = QColor(raw_c)
+                if qc.isValid():
+                    ass_a = 255 - qc.alpha()
+                    parsed_wo_rgba = (qc.red(), qc.green(), qc.blue(), ass_a)
+            else:
+                try:
+                    parsed_wo_rgba = parse_ass_color(raw_c)
+                except ValueError:
+                    print(f"Warning: Could not parse --outline-wipe-color {raw_c!r}")
+        for st in project.doc.styles:
+            if args.outline_wipe is not None:
+                st.fields["ChromaOutlineWipe"] = "True" if args.outline_wipe else "False"
+            if parsed_wo_rgba is not None:
+                style_set_color(st, "ChromaOutlineWipeColor", parsed_wo_rgba)
 
     # Auto Safe Size
     if args.auto_safe_size:
@@ -140,6 +163,8 @@ def main():
     parser.add_argument("--bake-3d-shadows", action="store_true", help="Enable shadow baking")
     parser.add_argument("--shadow-layers", type=int, help="Number of 3D shadow layers (1-15)")
     parser.add_argument("--pseudo-3d", type=lambda x: (str(x).lower() in ['true', '1', 'yes']), help="Enable Pseudo-3D effect (true/false)")
+    parser.add_argument("--outline-wipe", type=lambda x: (str(x).lower() in ['true', '1', 'yes']), help="Enable Outline Wipe effect (true/false)")
+    parser.add_argument("--outline-wipe-color", type=str, help="Outline Wipe color (#RRGGBB or &HAABBGGRR)")
     parser.add_argument("--out", type=str, help="Output file path")
     parser.add_argument("--gui", action="store_true", help="Open GUI after CLI operations")
 

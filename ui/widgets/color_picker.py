@@ -107,6 +107,7 @@ class PickedColorWidget(QWidget):
             ("H", "PrimaryColour", "Highlight"),
             ("B", "SecondaryColour", "Base"),
             ("O", "OutlineColour", "Outline"),
+            ("OW", "ChromaOutlineWipeColor", "Outline Wipe"),
             ("S", "BackColour", "Shadow"),
             ("BG", "Background", "Preview BG"),
         ]
