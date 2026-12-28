@@ -87,7 +87,8 @@ class PickedColorWidget(QWidget):
         super().__init__()
         self.color = color
         layout = QHBoxLayout()
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(6)
 
         self.swatch = QLabel()
         self.swatch.setFixedSize(24, 24)
@@ -124,8 +125,8 @@ class PickedColorWidget(QWidget):
 
         layout.addWidget(self.swatch)
         layout.addWidget(self.hex_lbl)
-        layout.addLayout(btn_layout)
         layout.addStretch()
+        layout.addLayout(btn_layout)
         self.setLayout(layout)
 
 class AnglePicker(QWidget):
@@ -191,7 +192,7 @@ class ChromaPickerWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("ChromaPicker - Image Color Extractor")
-        self.resize(850, 550)
+        self.resize(890, 550)
         self.setStyleSheet(
             "QDialog { background-color: #1E1E1E; color: white; } QLabel { color: white; }"
         )
@@ -210,10 +211,17 @@ class ChromaPickerWindow(QDialog):
         left_layout.addWidget(self.load_btn)
 
         self.color_list = QListWidget()
-        self.color_list.setFixedWidth(280)
+        self.color_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self.color_list.setStyleSheet(
             "QListWidget { background-color: #121212; border: 1px solid #444; }"
         )
+        sample_row = PickedColorWidget(QColor("#000000"))
+        vscroll_w = max(16, self.color_list.verticalScrollBar().sizeHint().width())
+        frame_w = self.color_list.frameWidth() * 2
+        palette_width = max(320, sample_row.sizeHint().width() + vscroll_w + frame_w + 4)
+        self.color_list.setFixedWidth(palette_width)
 
         self.clear_btn = QPushButton("🗑 Clear Palette")
         self.clear_btn.clicked.connect(self.color_list.clear)
@@ -232,8 +240,8 @@ class ChromaPickerWindow(QDialog):
         right_layout.addLayout(btn_row)
 
         main_layout = QHBoxLayout()
-        main_layout.addLayout(left_layout, stretch=3)
-        main_layout.addLayout(right_layout, stretch=1)
+        main_layout.addLayout(left_layout, stretch=1)
+        main_layout.addLayout(right_layout, stretch=0)
         self.setLayout(main_layout)
 
     def open_image(self):

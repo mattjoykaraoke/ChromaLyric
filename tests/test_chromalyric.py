@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from core.ass_parser import AssDoc, AssStyle, style_get_color, style_get_float, style_get_int, style_set_color
 from core.colors import (
@@ -19,7 +19,7 @@ from core.colors import (
 from core.presets import apply_extracted_colors_to_doc, apply_preset_to_style, extract_style_preset_data
 from core.utils import is_newer_version, parse_version
 from ui.main_window import MainWindow
-from ui.widgets.color_picker import AnglePicker, ImageDropper
+from ui.widgets.color_picker import AnglePicker, ChromaPickerWindow, ImageDropper
 
 
 SAMPLE_ASS = """[Script Info]
@@ -380,6 +380,45 @@ Dialogue: 0,0:00:00.00,0:00:04.00,Lead,,0,0,0,,{\\pos(960,540)}{\\kf150}Hello {\
             self.assertEqual(blue_left, 0)
             self.assertGreater(blue_right, 20)
             self.assertEqual(green_right, 0)
+
+    def test_chromapicker_palette_row_border_buffer(self):
+        picker = ChromaPickerWindow()
+        try:
+            picker.show()
+            for hex_color in ["#000000", "#9C806C", "#947761"]:
+                picker.add_color_to_list(QColor(hex_color))
+            QApplication.processEvents()
+
+            self.assertFalse(picker.color_list.horizontalScrollBar().isVisible())
+            row = picker.color_list.itemWidget(picker.color_list.item(0))
+            bg_btn = [b for b in row.findChildren(QPushButton) if b.text() == "BG"][0]
+            viewport_w = picker.color_list.viewport().width()
+            swatch_left = row.swatch.geometry().left()
+            bg_right_edge = bg_btn.geometry().right() + 1
+            right_gap = viewport_w - bg_right_edge
+
+            self.assertEqual(swatch_left, 6)
+            self.assertEqual(right_gap, 6)
+            self.assertLessEqual(bg_right_edge, viewport_w - 6)
+
+            for i in range(17):
+                picker.add_color_to_list(QColor(i * 10, i * 10, i * 10))
+            QApplication.processEvents()
+
+            self.assertTrue(picker.color_list.verticalScrollBar().isVisible())
+            self.assertFalse(picker.color_list.horizontalScrollBar().isVisible())
+            row = picker.color_list.itemWidget(picker.color_list.item(0))
+            bg_btn = [b for b in row.findChildren(QPushButton) if b.text() == "BG"][0]
+            viewport_w = picker.color_list.viewport().width()
+            swatch_left = row.swatch.geometry().left()
+            bg_right_edge = bg_btn.geometry().right() + 1
+            right_gap = viewport_w - bg_right_edge
+
+            self.assertEqual(swatch_left, 6)
+            self.assertEqual(right_gap, 6)
+            self.assertLessEqual(bg_right_edge, viewport_w - 6)
+        finally:
+            picker.close()
 
 
 if __name__ == "__main__":
