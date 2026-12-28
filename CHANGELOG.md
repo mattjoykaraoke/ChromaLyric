@@ -2,6 +2,11 @@
 
 All notable changes to ChromaLyric will be documented in this file.
 
+## [1.16.1] - 2026-12-27
+
+### Fixed
+- **ChromaPicker Palette Layout & Border Buffer:** Fixed an issue introduced with the `OW` button where the rightmost `BG` button in the Extracted Palette list was clipped against the right border and triggered a horizontal scrollbar. Palette rows now maintain symmetric left/right margins both with and without a vertical scrollbar, and resizing the ChromaPicker dialog keeps the palette panel cleanly aligned.
+
 ## [1.16.0] - 2026-12-17
 
 ### Added
