@@ -2,6 +2,24 @@
 
 All notable changes to ChromaLyric will be documented in this file.
 
+## [1.17.0] - 2027-01-01
+
+### Added
+- **Kerning / Letter Spacing Editor (`Typography`):**
+  - Added a checkable **`Kerning`** control in the **Typography** panel revealing a letter-spacing spinbox (`-50.0` to `100.0 px` in `0.5 px` steps), a **`Reset`** button (`0 px`), and an independent **`Sync All Styles`** toggle (automatically shown when loading a file with non-zero `Spacing`, and resetting to `0` when unchecked).
+  - Updated live karaoke preview rendering (`AssPreviewWidget`) to apply `QFont.setLetterSpacing(AbsoluteSpacing, ...)` with accurate `QPainterPath`-based horizontal alignment.
+  - Persists positive spacing natively in the `[V4+ Styles]` `Spacing` column and, for negative spacing, also writes `"spacing"` in `; chromalyric_style_meta:` and emits `{\fsp<val>}` override tags on every dialogue layer (stacking cleanly with 2D/3D shadows and Outline Wipe, and stripping `\fsp` losslessly on reload/reset) so `libass`/FFmpeg renders tightened kerning accurately instead of clamping it to `0`.
+- **Kerning Collision & Overlapping-Letter Detection + Save Confirmation:**
+  - Extended timeline boundary/collision safety checks and **`Snap to 100%`** to respect active kerning and script resolution (`PlayResX` × `PlayResY`).
+  - Added `QPainterPath`-based overlapping-letter/word detection for negative kerning (avoiding false positives on natural diagonal pairs like `"AV"` at `0 px`), highlighting offending size/kerning spinboxes in red with descriptive tooltips and an inline warning banner.
+  - Added an **"Are you sure?"** confirmation dialog when attempting to save a file with font-size collisions or kerning overflow/overlap issues; choosing **No** cancels the save and keeps the project dirty.
+- **Smart Styles List (Unused Style Filtering):**
+  - Automatically hides styles with no dialogue lines from the Styles panel while preserving them untouched on save, falling back to displaying all styles for 0-dialogue template files.
+
+### Changed
+- **Bidirectional `Snap to 100%` & `--auto-safe-size`:** Now scales font sizes both **up and down** to the exact largest collision-free size fitting the 1080p boundary (respecting active kerning, bold/italic, outline, and shadow), with improved unsynced per-style error, snap, and resync behavior.
+- **Updated Color Names & Documentation:** Refreshed `assets/colornames.json` (31,914 → 32,008 community color names), updated `README.md` (covering Kerning, CLI Automation, workflow safeguards, and Matt Joy Karaoke Builder integration links), and refreshed `assets/Screenshot4.png`.
+
 ## [1.16.1] - 2026-12-27
 
 ### Fixed

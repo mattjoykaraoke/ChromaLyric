@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QFontComboBox,
     QGroupBox,
@@ -28,8 +29,13 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
-from core.ass_parser import AssDoc, AssStyle, style_get_color, style_get_int, style_set_color
-from core.collision import check_timeline_safety, compute_safe_font_size
+from core.ass_parser import AssDoc, AssStyle, style_get_color, style_get_float, style_get_int, style_set_color
+from core.collision import (
+    check_kerning_overlap,
+    check_timeline_safety,
+    collect_document_typography_issues,
+    compute_safe_font_size,
+)
 from core.colors import nearest_color_name, extract_palette_from_qimage
 from core.presets import (
     apply_extracted_colors_to_doc,
@@ -399,8 +405,48 @@ class MainWindow(QMainWindow):
 
         self.sync_sizes_cb = QCheckBox("Sync All Styles")
         self.sync_sizes_cb.setChecked(True)
+        self.sync_sizes_cb.toggled.connect(self.on_sync_sizes_toggled)
         sz_row.addWidget(self.sync_sizes_cb)
         sz_row.addStretch(1)
+
+        # Kerning Row
+        kern_row = QHBoxLayout()
+        self.kerning_cb = QCheckBox("Kerning")
+        self.kerning_cb.setChecked(False)
+        self.kerning_cb.setEnabled(False)
+        self.kerning_cb.toggled.connect(self.on_kerning_toggled)
+        kern_row.addWidget(self.kerning_cb)
+
+        self.kerning_controls = QWidget()
+        kern_ctrl_layout = QHBoxLayout()
+        kern_ctrl_layout.setContentsMargins(0, 0, 0, 0)
+        kern_ctrl_layout.setSpacing(6)
+
+        self.kerning_spin = QDoubleSpinBox()
+        self.kerning_spin.setRange(-50.0, 100.0)
+        self.kerning_spin.setDecimals(1)
+        self.kerning_spin.setSingleStep(0.5)
+        self.kerning_spin.setSuffix(" px")
+        self.kerning_spin.setFixedWidth(86)
+        self.kerning_spin.setKeyboardTracking(False)
+        self.kerning_spin.setToolTip("Kerning / Letter Spacing (px)")
+        self.kerning_spin.valueChanged.connect(self.on_kerning_changed)
+        kern_ctrl_layout.addWidget(self.kerning_spin)
+
+        self.kerning_reset_btn = QPushButton("Reset")
+        self.kerning_reset_btn.setToolTip("Reset kerning to 0 px")
+        self.kerning_reset_btn.clicked.connect(self.reset_kerning)
+        kern_ctrl_layout.addWidget(self.kerning_reset_btn)
+
+        self.sync_kerning_cb = QCheckBox("Sync All Styles")
+        self.sync_kerning_cb.setChecked(True)
+        self.sync_kerning_cb.toggled.connect(self.on_sync_kerning_toggled)
+        kern_ctrl_layout.addWidget(self.sync_kerning_cb)
+
+        self.kerning_controls.setLayout(kern_ctrl_layout)
+        self.kerning_controls.setVisible(False)
+        kern_row.addWidget(self.kerning_controls)
+        kern_row.addStretch(1)
 
         # Format & Safety Row
         fmt_row = QHBoxLayout()
@@ -415,7 +461,7 @@ class MainWindow(QMainWindow):
 
         self.snap_safe_btn = QPushButton("🛡️ Snap to 100%")
         self.snap_safe_btn.setToolTip(
-            "Shrink font size until all stacked overlapping lyrics fit perfectly inside a 1080p boundary."
+            "Scale font size up or down to the largest size where all lyrics fit inside a 1080p boundary without collisions."
         )
         self.snap_safe_btn.clicked.connect(self.snap_to_safe_size)
 
@@ -426,9 +472,16 @@ class MainWindow(QMainWindow):
         fmt_row.addStretch(1)
         fmt_row.addWidget(self.snap_safe_btn)
 
+        self.typography_warn_lbl = QLabel("")
+        self.typography_warn_lbl.setWordWrap(True)
+        self.typography_warn_lbl.setStyleSheet("color: #FF6B6B; font-size: 12px;")
+        self.typography_warn_lbl.setVisible(False)
+
         typo_body_layout.addLayout(tf_row)
         typo_body_layout.addLayout(sz_row)
+        typo_body_layout.addLayout(kern_row)
         typo_body_layout.addLayout(fmt_row)
+        typo_body_layout.addWidget(self.typography_warn_lbl)
 
         self.typography_body.setLayout(typo_body_layout)
         self.typography_body.setVisible(False)
@@ -594,6 +647,10 @@ class MainWindow(QMainWindow):
         # Disabled state for Typography components until file load
         self.font_size_spin.setEnabled(False)
         self.font_combo.setEnabled(False)
+        self.kerning_cb.setEnabled(False)
+        self.kerning_spin.setEnabled(False)
+        self.kerning_reset_btn.setEnabled(False)
+        self.sync_kerning_cb.setEnabled(False)
         self.bold_cb.setEnabled(False)
         self.italic_cb.setEnabled(False)
         self.underline_cb.setEnabled(False)
@@ -745,6 +802,7 @@ class MainWindow(QMainWindow):
         current_st = self.current_style()
         if not current_st or not self.project.doc:
             return True, ""
+        ui_spacing = self.kerning_spin.value() if self.kerning_cb.isChecked() else 0.0
         return check_timeline_safety(
             self.project.doc,
             current_st,
@@ -754,6 +812,8 @@ class MainWindow(QMainWindow):
             italic,
             sync_sz=self.sync_sizes_cb.isChecked(),
             sync_tf=self.sync_typefaces_cb.isChecked(),
+            spacing=ui_spacing,
+            sync_sp=self.sync_kerning_cb.isChecked(),
         )
 
     def on_typography_group_toggled(self, checked: bool):
@@ -761,25 +821,73 @@ class MainWindow(QMainWindow):
 
     def check_font_boundaries(self):
         if not self.project.doc or not self.project.doc.parsed_dialogues:
+            self.font_size_spin.setStyleSheet("")
+            self.font_size_spin.setToolTip("Font Size (pt)")
+            self.kerning_spin.setStyleSheet("")
+            self.kerning_spin.setToolTip("Kerning / Letter Spacing (px)")
+            self.typography_warn_lbl.setVisible(False)
+            self.typography_warn_lbl.setText("")
+            return
+
+        current_st = self.current_style()
+        if not current_st:
             return
 
         ui_fontname = self.font_combo.currentText()
         ui_fontsize = self.font_size_spin.value()
         ui_bold = self.bold_cb.isChecked()
         ui_italic = self.italic_cb.isChecked()
+        ui_spacing = self.kerning_spin.value() if self.kerning_cb.isChecked() else 0.0
 
-        is_safe, msg = self._check_timeline_safety(
+        is_bounds_safe, bounds_msg = self._check_timeline_safety(
             ui_fontsize, ui_fontname, ui_bold, ui_italic
         )
+        is_kern_safe, kern_msg = check_kerning_overlap(
+            self.project.doc,
+            current_st,
+            ui_fontsize,
+            ui_fontname,
+            ui_bold,
+            ui_italic,
+            spacing=ui_spacing,
+            sync_sz=self.sync_sizes_cb.isChecked(),
+            sync_tf=self.sync_typefaces_cb.isChecked(),
+            sync_sp=self.sync_kerning_cb.isChecked(),
+        )
 
-        if not is_safe:
+        warnings = []
+        if not is_bounds_safe:
             self.font_size_spin.setStyleSheet(
                 "QSpinBox { background-color: #8B0000; color: white; }"
             )
-            self.font_size_spin.setToolTip(msg)
+            self.font_size_spin.setToolTip(bounds_msg)
+            warnings.append(bounds_msg)
         else:
             self.font_size_spin.setStyleSheet("")
             self.font_size_spin.setToolTip("Font Size (pt)")
+
+        kern_tooltips = []
+        if not is_kern_safe:
+            kern_tooltips.append(kern_msg)
+            warnings.append(kern_msg)
+        if not is_bounds_safe and ui_spacing > 1e-6:
+            kern_tooltips.append(f"Kerning too wide — {bounds_msg}")
+
+        if kern_tooltips:
+            self.kerning_spin.setStyleSheet(
+                "QDoubleSpinBox { background-color: #8B0000; color: white; }"
+            )
+            self.kerning_spin.setToolTip("\n".join(kern_tooltips))
+        else:
+            self.kerning_spin.setStyleSheet("")
+            self.kerning_spin.setToolTip("Kerning / Letter Spacing (px)")
+
+        if warnings:
+            self.typography_warn_lbl.setText("⚠ " + "  |  ".join(warnings))
+            self.typography_warn_lbl.setVisible(True)
+        else:
+            self.typography_warn_lbl.setText("")
+            self.typography_warn_lbl.setVisible(False)
 
     def on_font_name_changed(self, idx: int):
         st = self.current_style()
@@ -815,6 +923,25 @@ class MainWindow(QMainWindow):
                 self.sync_typefaces_cb.blockSignals(True)
                 self.sync_typefaces_cb.setChecked(False)
                 self.sync_typefaces_cb.blockSignals(False)
+        else:
+            self.check_font_boundaries()
+
+    def on_sync_sizes_toggled(self, checked: bool):
+        if not self.project.doc or not self.current_style():
+            return
+        if checked:
+            size = self.font_size_spin.value()
+            changed = any(
+                s.fields.get("Fontsize") != str(size) for s in self.project.doc.styles
+            )
+            if changed:
+                for s in self.project.doc.styles:
+                    s.fields["Fontsize"] = str(size)
+                self.project.commit_change()
+            self.check_font_boundaries()
+            self.preview.update()
+        else:
+            self.check_font_boundaries()
 
     def on_font_size_changed(self):
         st = self.current_style()
@@ -830,6 +957,114 @@ class MainWindow(QMainWindow):
         self.project.commit_change()
         self.check_font_boundaries()
         self.preview.update()
+
+    def _format_spacing_val(self, val: float) -> str:
+        if abs(val) < 1e-6:
+            return "0"
+        return f"{val:g}"
+
+    def on_kerning_toggled(self, checked: bool):
+        self.kerning_controls.setVisible(checked)
+        st = self.current_style()
+        if not st or not self.project.doc:
+            return
+        if not checked:
+            target_styles = (
+                self.project.doc.styles
+                if self.sync_kerning_cb.isChecked()
+                else [st]
+            )
+            changed = False
+            for s in target_styles:
+                prev_sp = style_get_float(s, "Spacing", 0.0)
+                if abs(prev_sp) > 1e-6 or s.fields.get("Spacing", "0") != "0":
+                    if prev_sp < -1e-6:
+                        s.fields["ChromaManageFsp"] = "True"
+                    s.fields["Spacing"] = "0"
+                    changed = True
+            self.kerning_spin.blockSignals(True)
+            self.kerning_spin.setValue(0.0)
+            self.kerning_spin.blockSignals(False)
+            if changed:
+                self.project.commit_change()
+            self.check_font_boundaries()
+            self.preview.update()
+        else:
+            self.check_font_boundaries()
+
+    def on_kerning_changed(self):
+        st = self.current_style()
+        if not st or not self.project.doc:
+            return
+        val = self.kerning_spin.value()
+        if abs(val) < 1e-6:
+            val = 0.0
+        val_str = self._format_spacing_val(val)
+        target_styles = (
+            self.project.doc.styles
+            if self.sync_kerning_cb.isChecked()
+            else [st]
+        )
+        changed = False
+        for s in target_styles:
+            prev_sp = style_get_float(s, "Spacing", 0.0)
+            if s.fields.get("Spacing", "0") != val_str:
+                if prev_sp < -1e-6 or val < -1e-6:
+                    s.fields["ChromaManageFsp"] = "True"
+                s.fields["Spacing"] = val_str
+                changed = True
+        if changed:
+            self.project.commit_change()
+        self.check_font_boundaries()
+        self.preview.update()
+
+    def reset_kerning(self):
+        if abs(self.kerning_spin.value()) > 1e-6:
+            self.kerning_spin.setValue(0.0)
+            return
+        st = self.current_style()
+        if not st or not self.project.doc:
+            return
+        target_styles = (
+            self.project.doc.styles
+            if self.sync_kerning_cb.isChecked()
+            else [st]
+        )
+        changed = False
+        for s in target_styles:
+            prev_sp = style_get_float(s, "Spacing", 0.0)
+            if abs(prev_sp) > 1e-6 or s.fields.get("Spacing", "0") != "0":
+                if prev_sp < -1e-6:
+                    s.fields["ChromaManageFsp"] = "True"
+                s.fields["Spacing"] = "0"
+                changed = True
+        if changed:
+            self.project.commit_change()
+        self.check_font_boundaries()
+        self.preview.update()
+
+    def on_sync_kerning_toggled(self, checked: bool):
+        if not self.project.doc or not self.current_style():
+            return
+        if checked:
+            val = self.kerning_spin.value() if self.kerning_cb.isChecked() else 0.0
+            if abs(val) < 1e-6:
+                val = 0.0
+            val_str = self._format_spacing_val(val)
+            changed = any(
+                s.fields.get("Spacing", "0") != val_str for s in self.project.doc.styles
+            )
+            if changed:
+                for s in self.project.doc.styles:
+                    prev_sp = style_get_float(s, "Spacing", 0.0)
+                    if prev_sp < -1e-6 or val < -1e-6:
+                        s.fields["ChromaManageFsp"] = "True"
+                    s.fields["Spacing"] = val_str
+                self.project.commit_change()
+            self.check_font_boundaries()
+            self.preview.update()
+        else:
+            self.check_font_boundaries()
 
     def on_font_format_changed(self, checked: bool):
         st = self.current_style()
@@ -866,7 +1101,22 @@ class MainWindow(QMainWindow):
             self.italic_cb.isChecked(),
             sync_sz=self.sync_sizes_cb.isChecked(),
             sync_tf=self.sync_typefaces_cb.isChecked(),
+            min_size=self.font_size_spin.minimum(),
+            max_size=self.font_size_spin.maximum(),
+            spacing=self.kerning_spin.value() if self.kerning_cb.isChecked() else 0.0,
+            sync_sp=self.sync_kerning_cb.isChecked(),
         )
+
+        target_styles = (
+            self.project.doc.styles
+            if self.sync_sizes_cb.isChecked()
+            else [current_st]
+        )
+        if size == self.font_size_spin.value() and all(
+            s.fields.get("Fontsize") == str(size) for s in target_styles
+        ):
+            self.check_font_boundaries()
+            return
 
         self.font_size_spin.blockSignals(True)
         self.font_size_spin.setValue(size)
@@ -882,6 +1132,7 @@ class MainWindow(QMainWindow):
         value = self.outline_spin.value()
         st.fields["Outline"] = str(value)
         self.project.commit_change()
+        self.check_font_boundaries()
         self.preview.update()
 
     def on_outline_wipe_toggled(self, checked: bool):
@@ -915,6 +1166,7 @@ class MainWindow(QMainWindow):
             self.shadow_distance.setValue(0)
             self.shadow_distance.blockSignals(False)
             self.project.commit_change()
+            self.check_font_boundaries()
             self.preview.update()
         else:
             val = self.shadow_distance.value()
@@ -925,6 +1177,7 @@ class MainWindow(QMainWindow):
                 self.shadow_distance.blockSignals(False)
             st.fields["Shadow"] = str(val)
             self.project.commit_change()
+            self.check_font_boundaries()
             self.preview.update()
 
     def on_shadow_distance_changed(self):
@@ -934,6 +1187,7 @@ class MainWindow(QMainWindow):
         value = self.shadow_distance.value()
         st.fields["Shadow"] = str(value)
         self.project.commit_change()
+        self.check_font_boundaries()
         self.preview.update()
 
     def preview_shadow_angle(self, angle: int):
@@ -1018,8 +1272,23 @@ class MainWindow(QMainWindow):
                     self.bg_hex.setText(self.format_bg_hex(c))
 
             self.styles_list.clear()
-            for st in self.project.doc.styles:
-                self.styles_list.addItem(QListWidgetItem(st.name))
+            used_style_names = {
+                st_name
+                for st_name, lines in self.project.doc.dialogues_by_style.items()
+                if any(line.strip() for line in lines)
+            }
+            visible_indices = [
+                i
+                for i, st in enumerate(self.project.doc.styles)
+                if st.name in used_style_names
+            ]
+            if not visible_indices:
+                visible_indices = list(range(len(self.project.doc.styles)))
+            for doc_idx in visible_indices:
+                st = self.project.doc.styles[doc_idx]
+                item = QListWidgetItem(st.name)
+                item.setData(Qt.ItemDataRole.UserRole, doc_idx)
+                self.styles_list.addItem(item)
 
             self.info.setText(f"Loaded:\n{path}\n\nSelect a style to edit its colors.")
             self.style_line_idx = {}
@@ -1028,6 +1297,10 @@ class MainWindow(QMainWindow):
             self.save_as_btn.setEnabled(True)
             self.font_size_spin.setEnabled(True)
             self.font_combo.setEnabled(True)
+            self.kerning_cb.setEnabled(True)
+            self.kerning_spin.setEnabled(True)
+            self.kerning_reset_btn.setEnabled(True)
+            self.sync_kerning_cb.setEnabled(True)
             self.bold_cb.setEnabled(True)
             self.italic_cb.setEnabled(True)
             self.underline_cb.setEnabled(True)
@@ -1038,7 +1311,7 @@ class MainWindow(QMainWindow):
             self.use_first_line_btn.setEnabled(has_lyrics)
             self.next_line_btn.setEnabled(has_lyrics)
 
-            if self.project.doc.styles:
+            if self.styles_list.count() > 0:
                 self.styles_list.setCurrentRow(0)
 
             if has_lyrics:
@@ -1052,8 +1325,11 @@ class MainWindow(QMainWindow):
     def current_style(self) -> Optional[AssStyle]:
         if not self.project.doc:
             return None
-        idx = self.styles_list.currentRow()
-        if idx < 0 or idx >= len(self.project.doc.styles):
+        item = self.styles_list.currentItem()
+        if item is None:
+            return None
+        idx = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(idx, int) or idx < 0 or idx >= len(self.project.doc.styles):
             return None
         return self.project.doc.styles[idx]
 
@@ -1093,6 +1369,20 @@ class MainWindow(QMainWindow):
             self.font_size_spin.blockSignals(True)
             self.font_size_spin.setValue(0)
             self.font_size_spin.blockSignals(False)
+
+            self.kerning_cb.blockSignals(True)
+            self.kerning_cb.setChecked(False)
+            self.kerning_cb.blockSignals(False)
+            self.kerning_controls.setVisible(False)
+
+            self.kerning_spin.blockSignals(True)
+            self.kerning_spin.setValue(0.0)
+            self.kerning_spin.blockSignals(False)
+            self.kerning_spin.setStyleSheet("")
+            self.kerning_spin.setToolTip("Kerning / Letter Spacing (px)")
+
+            self.typography_warn_lbl.setVisible(False)
+            self.typography_warn_lbl.setText("")
 
             self.bold_cb.blockSignals(True)
             self.bold_cb.setChecked(False)
@@ -1206,6 +1496,17 @@ class MainWindow(QMainWindow):
         self.font_size_spin.blockSignals(True)
         self.font_size_spin.setValue(fontsize)
         self.font_size_spin.blockSignals(False)
+
+        spacing = style_get_float(st, "Spacing", 0.0)
+        has_kerning = abs(spacing) > 1e-6
+        self.kerning_cb.blockSignals(True)
+        self.kerning_cb.setChecked(has_kerning)
+        self.kerning_cb.blockSignals(False)
+        self.kerning_controls.setVisible(has_kerning)
+
+        self.kerning_spin.blockSignals(True)
+        self.kerning_spin.setValue(spacing)
+        self.kerning_spin.blockSignals(False)
 
         self.bold_cb.blockSignals(True)
         self.bold_cb.setChecked(is_bold)
@@ -1376,6 +1677,21 @@ class MainWindow(QMainWindow):
             self._do_save(out_path)
 
     def _do_save(self, out_path: str):
+        if self.project.doc:
+            issues = collect_document_typography_issues(self.project.doc)
+            if issues:
+                bullet_list = "\n".join(f"• {issue}" for issue in issues)
+                reply = QMessageBox.warning(
+                    self,
+                    "Typography Warning",
+                    "This subtitle file has potential typography or collision issues:\n\n"
+                    f"{bullet_list}\n\n"
+                    "Are you sure you want to save this file anyway?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
         try:
             self.project.save(out_path)
             QMessageBox.information(

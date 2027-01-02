@@ -115,6 +115,7 @@ def strip_baked_outline_wipe_prefix(text: str) -> Tuple[str, bool, bool]:
     cleaned_inner = inner
     cleaned_inner = re.sub(r"\\xshad0(?:\.00)?", "", cleaned_inner)
     cleaned_inner = re.sub(r"\\yshad0(?:\.00)?", "", cleaned_inner)
+    cleaned_inner = re.sub(r"\\fsp-?[0-9.]+", "", cleaned_inner)
     cleaned_inner = re.sub(r"\\1c&H[0-9A-Fa-f]+&?", "", cleaned_inner)
     cleaned_inner = re.sub(r"\\1a&H[0-9A-Fa-f]+&?", "", cleaned_inner)
     cleaned_inner = re.sub(r"\\t\([^)]*\\iclip\([^)]*\)\)", "", cleaned_inner)
@@ -171,7 +172,7 @@ def _measure_font_advances(
         def _adv(s: str) -> float:
             if not s:
                 return 0.0
-            return (fm.horizontalAdvance(s) / 10.0 + sp * len(s)) * sx_factor
+            return max(0.0, (fm.horizontalAdvance(s) / 10.0 + sp * len(s)) * sx_factor)
 
         total_w = _adv(plain_text)
         end_rels = [_adv(plain_text[:idx]) for idx in char_end_indices]
@@ -191,7 +192,7 @@ def _measure_font_advances(
             else:
                 w += em_px * 0.55
             w += sp
-        return w * sx_factor
+        return max(0.0, w * sx_factor)
 
     total_w = _est_adv(plain_text)
     end_rels = [_est_adv(plain_text[:idx]) for idx in char_end_indices]

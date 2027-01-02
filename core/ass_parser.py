@@ -37,6 +37,12 @@ def style_get_float(style: AssStyle, key: str, default: float = 0.0) -> float:
     except ValueError:
         return default
 
+
+def _format_ass_spacing(val: float) -> str:
+    if abs(val) < 1e-6:
+        return "0"
+    return f"{val:g}"
+
 def style_get_color(style: AssStyle, key: str) -> Optional[Tuple[int, int, int, int]]:
     v = style.fields.get(key)
     if not v:
@@ -138,7 +144,11 @@ class AssDoc:
                     if has_zero_shad:
                         if not had_iclip:
                             detected_3d_styles.add(stylename)
-                        clean_d_text = re.sub(r"\{\\xshad0(?:\.00)?\\yshad0(?:\.00)?\}", "", clean_d_text)
+                        clean_d_text = re.sub(
+                            r"\{(?:\\fsp-?[0-9.]+)?\\xshad0(?:\.00)?\\yshad0(?:\.00)?(?:\\fsp-?[0-9.]+)?\}",
+                            "",
+                            clean_d_text,
+                        )
                         try:
                             l_int = int(layer)
                             if l_int > 0:
@@ -219,6 +229,11 @@ class AssDoc:
                     st.fields["ChromaOutlineWipe"] = "True" if sm["outline_wipe"] else "False"
                 if "outline_wipe_color" in sm:
                     st.fields["ChromaOutlineWipeColor"] = str(sm["outline_wipe_color"])
+                if "spacing" in sm and abs(style_get_float(st, "Spacing", 0.0)) < 1e-6:
+                    try:
+                        st.fields["Spacing"] = _format_ass_spacing(float(sm["spacing"]))
+                    except (TypeError, ValueError):
+                        pass
 
             # Fallback for 3D & steps if not present in metadata
             if "Chroma3D" not in st.fields and st.name in detected_3d_styles:
@@ -256,6 +271,27 @@ class AssDoc:
                                         break
                                 except ValueError:
                                     pass
+
+        styles_with_baked_fsp = set()
+        for st in styles:
+            sm = meta_dict.get(st.name) if isinstance(meta_dict, dict) else None
+            has_meta_sp = isinstance(sm, dict) and "spacing" in sm
+            if style_get_float(st, "Spacing", 0.0) < -1e-6 or has_meta_sp:
+                styles_with_baked_fsp.add(st.name)
+                st.fields["ChromaManageFsp"] = "True"
+
+        if styles_with_baked_fsp:
+            for idx_ln, ln in enumerate(lines):
+                if not ln.startswith("Dialogue:"):
+                    continue
+                d_parts = ln.split(":", 1)[1].split(",", 9)
+                if len(d_parts) == 10 and d_parts[3].strip() in styles_with_baked_fsp:
+                    d_txt = d_parts[9]
+                    cleaned_txt = re.sub(r"\\fsp-?[0-9.]+", "", d_txt).replace("{}", "")
+                    if cleaned_txt != d_txt:
+                        prefix = ln.split(":", 1)[0]
+                        d_parts[9] = cleaned_txt
+                        lines[idx_ln] = f"{prefix}:" + ",".join(d_parts)
 
         all_dialogues, by_style, parsed_dialogues = AssDoc._extract_dialogues(lines)
 
@@ -396,8 +432,13 @@ class AssDoc:
                         steps = int(target_style.fields.get("ChromaSteps", 10))
                         shadow_dist = float(target_style.fields.get("Shadow", 0))
                         outline_wipe_on = target_style.fields.get("ChromaOutlineWipe", "False") == "True"
+                        spacing = style_get_float(target_style, "Spacing", 0.0)
+                        manage_fsp = spacing < -1e-6 or target_style.fields.get("ChromaManageFsp") == "True"
+                        fsp_tag = f"\\fsp{_format_ass_spacing(spacing)}" if spacing < -1e-6 else ""
 
                         clean_text = re.sub(r"\\[xy]?shad[0-9.-]+", "", text)
+                        if manage_fsp:
+                            clean_text = re.sub(r"\\fsp-?[0-9.]+", "", clean_text)
                         clean_text = clean_text.replace("{}", "")
 
                         clips = None
@@ -439,7 +480,7 @@ class AssDoc:
                                         frac = i / steps
                                         dx = shadow_dist * frac * math.cos(angle_rad)
                                         dy = shadow_dist * frac * math.sin(angle_rad)
-                                        override = f"{{\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
+                                        override = f"{{{fsp_tag}\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
                                         shadow_effect = (
                                             f"ChromaShadow;{effect}"
                                             if effect
@@ -450,7 +491,7 @@ class AssDoc:
                                 else:
                                     dx = shadow_dist * math.cos(angle_rad)
                                     dy = shadow_dist * math.sin(angle_rad)
-                                    override = f"{{\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
+                                    override = f"{{{fsp_tag}\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
                                     shadow_effect = (
                                         f"ChromaShadow2D;{effect}"
                                         if effect
@@ -469,8 +510,8 @@ class AssDoc:
                                 wipe_out_tag = format_outline_override(wo_rgba)
                                 wipe_effect = f"ChromaOutlineWipe;{effect}" if effect else "ChromaOutlineWipe"
 
-                                base_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{\\xshad0\\yshad0{base_fill_tag}{iclip_tags}}}{clean_text}"
-                                wipe_payload = f"{base_layer + 2},{start},{end},{stylename},{name},{ml},{mr},{mv},{wipe_effect},{{\\xshad0\\yshad0{wipe_out_tag}{clip_tags}}}{strip_karaoke_tags(clean_text)}"
+                                base_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{\\xshad0\\yshad0{fsp_tag}{base_fill_tag}{iclip_tags}}}{clean_text}"
+                                wipe_payload = f"{base_layer + 2},{start},{end},{stylename},{name},{ml},{mr},{mv},{wipe_effect},{{\\xshad0\\yshad0{fsp_tag}{wipe_out_tag}{clip_tags}}}{strip_karaoke_tags(clean_text)}"
                                 final_lines.append(f"{prefix}:{base_payload}")
                                 final_lines.append(f"{prefix}:{wipe_payload}")
                                 continue
@@ -480,7 +521,7 @@ class AssDoc:
                                     frac = i / steps
                                     dx = shadow_dist * frac * math.cos(angle_rad)
                                     dy = shadow_dist * frac * math.sin(angle_rad)
-                                    override = f"{{\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
+                                    override = f"{{{fsp_tag}\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
                                     shadow_effect = (
                                         f"ChromaShadow;{effect}"
                                         if effect
@@ -489,14 +530,14 @@ class AssDoc:
                                     layer_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{shadow_effect},{override}{clean_text}"
                                     final_lines.append(f"{prefix}:{layer_payload}")
 
-                                override = f"{{\\xshad0\\yshad0}}"
+                                override = f"{{{fsp_tag}\\xshad0\\yshad0}}"
                                 top_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{override}{clean_text}"
                                 final_lines.append(f"{prefix}:{top_payload}")
                                 continue
                             else:
                                 dx = shadow_dist * math.cos(angle_rad)
                                 dy = shadow_dist * math.sin(angle_rad)
-                                override = f"{{\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
+                                override = f"{{{fsp_tag}\\xshad{dx:.2f}\\yshad{dy:.2f}}}"
                                 single_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{override}{clean_text}"
                                 final_lines.append(f"{prefix}:{single_payload}")
                                 continue
@@ -524,10 +565,15 @@ class AssDoc:
                                 wipe_out_tag = format_outline_override(wo_rgba)
                                 wipe_effect = f"ChromaOutlineWipe;{effect}" if effect else "ChromaOutlineWipe"
 
-                                base_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{{base_fill_tag}{iclip_tags}}}{clean_text}"
-                                wipe_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{wipe_effect},{{{wipe_out_tag}{clip_tags}}}{strip_karaoke_tags(clean_text)}"
+                                base_payload = f"{base_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{{fsp_tag}{base_fill_tag}{iclip_tags}}}{clean_text}"
+                                wipe_payload = f"{base_layer + 1},{start},{end},{stylename},{name},{ml},{mr},{mv},{wipe_effect},{{{fsp_tag}{wipe_out_tag}{clip_tags}}}{strip_karaoke_tags(clean_text)}"
                                 final_lines.append(f"{prefix}:{base_payload}")
                                 final_lines.append(f"{prefix}:{wipe_payload}")
+                                continue
+
+                            if fsp_tag:
+                                fsp_payload = f"{new_layer},{start},{end},{stylename},{name},{ml},{mr},{mv},{effect},{{{fsp_tag}}}{clean_text}"
+                                final_lines.append(f"{prefix}:{fsp_payload}")
                                 continue
 
                             if clean_text != text or new_layer != layer:
@@ -565,6 +611,9 @@ class AssDoc:
                 meta["outline_wipe"] = st.fields["ChromaOutlineWipe"] == "True"
             if "ChromaOutlineWipeColor" in st.fields:
                 meta["outline_wipe_color"] = st.fields["ChromaOutlineWipeColor"]
+            st_spacing = style_get_float(st, "Spacing", 0.0)
+            if st_spacing < -1e-6:
+                meta["spacing"] = round(st_spacing, 4)
             if meta:
                 style_meta[st.name] = meta
 

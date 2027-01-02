@@ -33,7 +33,7 @@ from core.presets import (
 )
 from ui.main_window import MainWindow
 
-APP_VERSION = "v1.16.1"
+APP_VERSION = "v1.17.0"
 BASE_PREVIEW_SCALE = 0.45
 
 def run_cli_mode(args) -> Optional[str]:
@@ -157,7 +157,7 @@ def main():
     parser.add_argument("file", nargs="?", help="Optional ASS file to open")
     parser.add_argument("--cli", action="store_true", help="Run completely headless in CLI mode")
     parser.add_argument("--apply-preset", type=str, help="Name of theme preset to apply")
-    parser.add_argument("--auto-safe-size", action="store_true", help="Auto shrink text to fit 1080p")
+    parser.add_argument("--auto-safe-size", action="store_true", help="Auto-fit text size (grow or shrink) to 1080p boundaries without collisions")
     parser.add_argument("--extract-theme", type=str, metavar="IMG_PATH", help="Apply colors from an image")
     parser.add_argument("--randomize", action="store_true", help="Randomize all style colors")
     parser.add_argument("--bake-3d-shadows", action="store_true", help="Enable shadow baking")

@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPainterPathStr
 from PySide6.QtWidgets import QSizePolicy, QWidget
 from PySide6.QtMultimedia import QVideoSink, QVideoFrame
 
-from core.ass_parser import AssStyle, style_get_color, style_get_int
+from core.ass_parser import AssStyle, style_get_color, style_get_float, style_get_int
 from core.colors import ass_alpha_to_qt
 
 class AssPreviewWidget(QWidget):
@@ -103,6 +103,7 @@ class AssPreviewWidget(QWidget):
         italic = style_get_int(st, "Italic", 0) != 0
         underline = style_get_int(st, "Underline", 0) != 0
         strikeout = style_get_int(st, "StrikeOut", 0) != 0
+        spacing = style_get_float(st, "Spacing", 0.0)
 
         s = self.preview_scale
 
@@ -112,6 +113,8 @@ class AssPreviewWidget(QWidget):
         font.setItalic(italic)
         font.setUnderline(underline)
         font.setStrikeOut(strikeout)
+        if abs(spacing) > 1e-6:
+            font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing * s)
 
         outline_w = float(style_get_int(st, "Outline", 0)) * s
         shadow = float(style_get_int(st, "Shadow", 0)) * s
@@ -146,20 +149,30 @@ class AssPreviewWidget(QWidget):
             y0 = sub_rect.top() + int(36 * s)
 
         for li, text in enumerate(lines):
-            text_rect = metrics.boundingRect(text)
-
-            if hpos == "left":
-                x = sub_rect.left() + int(36 * s)
-            elif hpos == "center":
-                x = sub_rect.center().x() - text_rect.width() / 2
-            else:
-                x = sub_rect.right() - text_rect.width() - int(36 * s)
-
-            baseline_x = int(x)
             baseline_y = int(y0 + (li + 1) * line_h)
 
             path = QPainterPath()
-            path.addText(baseline_x, baseline_y, font, text)
+            path.addText(0, baseline_y, font, text)
+            bounds = path.boundingRect()
+            if bounds.isEmpty():
+                text_rect = metrics.boundingRect(text)
+                if hpos == "left":
+                    x = sub_rect.left() + int(36 * s)
+                elif hpos == "center":
+                    x = sub_rect.center().x() - text_rect.width() / 2
+                else:
+                    x = sub_rect.right() - text_rect.width() - int(36 * s)
+                path.translate(x, 0)
+            else:
+                if hpos == "left":
+                    target_left = sub_rect.left() + int(36 * s)
+                    dx_align = target_left - bounds.left()
+                elif hpos == "center":
+                    dx_align = sub_rect.center().x() - (bounds.left() + bounds.width() / 2.0)
+                else:
+                    target_right = sub_rect.right() - int(36 * s)
+                    dx_align = target_right - bounds.right()
+                path.translate(dx_align, 0)
 
             if shadow > 0.0 and back_q.alpha() > 0:
                 if outline_w > 0.0:
